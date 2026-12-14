@@ -1,0 +1,200 @@
+package app_test
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/luminyra/mint"
+	"github.com/luminyra/moor"
+	"github.com/luminyra/pier/internal/app"
+	"github.com/luminyra/pier/internal/testclient"
+)
+
+func run(t *testing.T, config string, env map[string]string) error {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "pier.yaml")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	return app.Run(ctx, []string{"-config", path}, app.Options{
+		Log: io.Discard, Lookup: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+	})
+}
+
+func TestRunFailures(t *testing.T) {
+	w := startWard(t)
+	base := fmt.Sprintf("auth: {issuer: %s, audience: [%s], jwks_url: %q}\nadmin: {disabled: true}\nlisten: {tcp: 127.0.0.1:0, ws: ''}\n", issuer, appID, w.url)
+	for name, tc := range map[string]struct {
+		config string
+		want   string
+	}{
+		"invalid":   {"listen: {tcp: nope}\n" + strings.Replace(base, "listen: {tcp: 127.0.0.1:0, ws: ''}\n", "", 1), "listen.tcp"},
+		"no nats":   {base + "nats: {url: 'nats://127.0.0.1:1'}\n", "nats:"},
+		"bad creds": {base + "nats: {url: 'nats://127.0.0.1:1', creds_file: /nonexistent}\n", "nats:"},
+		"tls":       {base + "tls: {cert_file: /nonexistent.pem, key_file: /nonexistent.key}\n", "tls"},
+		"jwks":      {strings.Replace(base, w.url, "http://ward.example.com/jwks", 1), "auth"},
+		"telemetry": {base + "telemetry: {trace_sample_ratio: 2}\n", "trace_sample_ratio"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := run(t, tc.config, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if err := app.Run(t.Context(), []string{"-h"}, app.Options{Log: io.Discard, Lookup: func(string) (string, bool) { return "", false }}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("help: %v", err)
+	}
+}
+
+func TestProgram(t *testing.T) {
+	program, triggers := app.Program(nil)
+	if program.Name != "pier" || triggers != nil {
+		t.Fatal("default program")
+	}
+	env := map[string]string{"PIER_CONSUL_KEY": "pier/config.yaml", "PIER_CONSUL_ADDR": "127.0.0.1:8500"}
+	program, triggers = app.Program(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	if len(program.Sources) != 1 || len(triggers) != 1 {
+		t.Fatal("consul program")
+	}
+}
+
+// TestTLSAndOrigins serves TLS on both listeners with the WebSocket upgrade
+// open to any origin and the token query parameter turned off.
+func TestTLSAndOrigins(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	ca, err := mint.NewCA("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := ca.Issue(mint.Leaf{Hosts: []string{"127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(cert, pair.Cert, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, pair.Key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := startPier(t, fmt.Sprintf(`
+node: node-tls
+listen: {tcp: 127.0.0.1:0, ws: 127.0.0.1:0, allowed_origins: ["*"]}
+tls: {cert_file: %s, key_file: %s}
+auth: {issuer: %s, audience: [%s], jwks_url: %q, query_parameter: "-"}
+nats: {url: %q}
+admin: {address: 127.0.0.1:0, allow_remote: true}
+`, cert, key, issuer, appID, w.url, natsURL))
+	token := w.token("ada", "sid-1", "dev-1", "macos", time.Hour)
+
+	conn, err := tls.Dial("tcp", p.addrs["tcp"].String(), &tls.Config{InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write(moor.AppendFrame(nil, moor.Frame{Kind: moor.KindAuth, ID: 1, Payload: []byte(token)})); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := moor.ReadFrame(conn, 1<<20); err != nil || f.Kind != moor.KindAuthOK {
+		t.Fatalf("TLS auth: %+v %v", f, err)
+	}
+	if state := conn.ConnectionState(); state.NegotiatedProtocol != "" && state.NegotiatedProtocol != "http/1.1" {
+		t.Fatalf("ALPN %q", state.NegotiatedProtocol)
+	}
+
+	// The query parameter is off, so the upgrade waits for an Auth frame.
+	c, resp, err := testclient.WSS(t.Context(), "wss://"+p.addrs["ws"].String()+"/?access_token="+token, http.Header{"Origin": {"https://anywhere.example"}})
+	if err != nil {
+		t.Fatalf("upgrade: %v %v", resp, err)
+	}
+	defer c.Close()
+	if err := c.Auth(token); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := get(t, "http://"+p.addrs["admin"].String()+"/status")
+	if code != http.StatusOK || !strings.Contains(body, "node-tls") {
+		t.Fatalf("status %d %s", code, body)
+	}
+}
+
+func TestStatusLoopbackOnly(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	p := startPier(t, fmt.Sprintf(`
+listen: {tcp: 127.0.0.1:0, ws: ''}
+auth: {issuer: %s, audience: [%s], jwks_url: %q}
+nats: {url: %q}
+admin: {address: 127.0.0.1:0}
+`, issuer, appID, w.url, natsURL))
+	admin := p.addrs["admin"].String()
+	req, _ := http.NewRequest(http.MethodGet, "http://"+admin+"/status", nil)
+	req.Host = "pier.example.com"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status by name: %d", resp.StatusCode)
+	}
+	if code, _ := get(t, "http://"+admin+"/status"); code != http.StatusOK {
+		t.Fatalf("status: %d", code)
+	}
+	if code, _ := get(t, "http://"+admin+"/livez"); code != http.StatusOK {
+		t.Fatalf("livez: %d", code)
+	}
+}
+
+func TestReload(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	config := fmt.Sprintf(`
+listen: {tcp: 127.0.0.1:0, ws: ''}
+auth: {issuer: %s, audience: [%s], jwks_url: %q}
+nats: {url: %q}
+admin: {address: 127.0.0.1:0}
+`, issuer, appID, w.url, natsURL)
+	p := startPier(t, config)
+	status := "http://" + p.addrs["admin"].String() + "/status"
+	write := func(doc string) {
+		t.Helper()
+		if err := os.WriteFile(p.path, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor := func(what func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !what(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out\n%s", p.log)
+			}
+		}
+	}
+	write(config + "services: [{id: 7, name: rooms}]\nlimits: {rate: 5, burst: 5}\n")
+	waitFor(func() bool { _, body := get(t, status); return strings.Contains(body, "7 rooms rooms") })
+
+	write(config + "services: [{id: 0, name: bad}]\n")
+	waitFor(func() bool { return strings.Contains(p.log.String(), "configuration not reloaded") })
+
+	write(strings.Replace(config, "admin: {address: 127.0.0.1:0}", "admin: {address: 127.0.0.1:0}\nnode: other", 1))
+	waitFor(func() bool { return strings.Contains(p.log.String(), "needs a restart") })
+	if _, body := get(t, status); strings.Contains(body, "rooms") {
+		t.Fatalf("services kept after reload: %s", body)
+	}
+}

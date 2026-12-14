@@ -1,0 +1,4 @@
+*.out
+*.test
+bench.txt
+bin/
