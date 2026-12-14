@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/pier/logo.webp" alt="A timber pier section with a brass lantern post and a coral mooring line." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/pier/logo-v4.webp" alt="A red mooring bollard wrapped in rope." width="96" height="96">
 
 # pier
 
@@ -11,7 +11,7 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 - **Two transports, one frame format.** Raw TCP for native apps, WebSocket for browsers, optionally behind TLS, built on [moor](https://github.com/luminyra/moor).
 - **Operable.** Rate limits per session, graceful drain that moves clients to other nodes at a bounded rate, Prometheus metrics, traces, structured logs, and hot reload of services and limits.
 
-<p align="center"><img src="https://images.luminyra.dev/luminyra/github/pier/cover.webp" alt="Small boats tied by coral lines along a long timber pier lit by brass lanterns." width="640"></p>
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/pier/cover-v4.webp" alt="A mooring line stays looped around a red bollard as the water moves." width="640"></p>
 
 ## Contents
 
@@ -28,7 +28,7 @@ go install github.com/luminyra/pier/cmd/pier@latest
 
 ## Quick start
 
-<p align="center"><a href="https://images.luminyra.dev/luminyra/github/pier/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/pier/demo.webp" alt="pier verifies the ward token, forwards the request over NATS and pushes to any device." width="760"></a></p>
+<p align="center"><a href="https://images.luminyra.dev/luminyra/github/pier/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/pier/demo-v4.webp" alt="After authentication pier forwards a command over NATS. The reply and a separate device push can arrive in either order." width="760"></a></p>
 
 NATS and pier run in Docker; an example chat backend, which also stands in for ward, and an example client run on the host. From the `pier` directory:
 
