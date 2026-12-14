@@ -14,6 +14,8 @@ import (
 	"github.com/luminyra/dove"
 	"github.com/luminyra/errs"
 	"github.com/luminyra/moor"
+	"github.com/luminyra/obs/oteldove"
+	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/pier/internal/testclient"
 	"github.com/luminyra/seal"
@@ -130,8 +132,7 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	metrics := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader)), logger, func() moor.Stats { return h.node.Stats() })
 	h.gw = New(Options{
-		Node: "node-1", Requester: exchange, Metrics: metrics, Logger: logger,
-		Tracer: sdktrace.NewTracerProvider().Tracer("test"), Propagator: propagation.TraceContext{},
+		Node: "node-1", Requester: oteldove.Requester(telemetry.New(telemetry.WithTracerProvider(sdktrace.NewTracerProvider()), telemetry.WithPropagator(propagation.TraceContext{})), exchange), Metrics: metrics, Logger: logger,
 	})
 	cfg := &config.Config{
 		Services: []config.Service{

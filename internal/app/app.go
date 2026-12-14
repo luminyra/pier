@@ -27,6 +27,7 @@ import (
 	"github.com/luminyra/mint"
 	"github.com/luminyra/moor"
 	moornats "github.com/luminyra/moor/nats"
+	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/pier/internal/gateway"
@@ -176,8 +177,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	metrics := gateway.NewMetrics(ins.MeterProvider(), logger, node.Stats)
 	node.Observe = metrics.Observe
 	gw := gateway.New(gateway.Options{
-		Node: nodeID, Requester: exchange, Metrics: metrics, Logger: logger,
-		Tracer: ins.TracerProvider().Tracer("github.com/luminyra/pier"), Propagator: ins.Propagator(),
+		Node: nodeID, Requester: oteldove.Requester(ins, exchange), Metrics: metrics, Logger: logger,
 	})
 	node.Handler = gw.Handle
 	webhooks := gateway.NewWebhooks(routerKicker{node}, cfg.Auth.Audience, metrics, logger, nil)

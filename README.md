@@ -296,7 +296,7 @@ responder := dove.NewResponder(calls, func(ctx context.Context, req dove.Message
 		return dove.Message{Payload: must(proto.Marshal(ack))}, nil
 	}
 	return dove.Message{}, errs.New("unknown method", errs.Code.Attr("UNIMPLEMENTED"))
-}, dove.ResponderConfig{Concurrency: 64, Middleware: []dove.Middleware{oteldove.Middleware(ins)}})
+}, dove.ResponderConfig{Concurrency: 64, Middleware: []dove.Middleware{oteldove.ResponderMiddleware(ins)}})
 app.Add(srv.Serve("chat-rpc", responder))
 ```
 
@@ -377,7 +377,7 @@ Since the app has only the one URL, set `webhook.forward_url` to your backend's 
 | `pier_kicks_total` | `event` | Connections closed by ward's webhooks, by webhook type. |
 | `pier_webhooks_total` | `event`, `status` | Webhooks received and the status answered. |
 
-**Traces.** Each forwarded request gets a client span, `send <subject>`, and its trace context travels in the request headers; `oteldove.Middleware` on the responder continues it.
+**Traces.** Each forwarded request gets a client span, `request <subject>`, from `oteldove.Requester`, and its trace context travels in the request headers; `oteldove.ResponderMiddleware` on the responder continues it as a server span.
 
 **Logs.** JSON by default. At `debug`, pier logs each connection and disconnection with the user, device, session and reason, and each failed request; unavailable backends and timeouts are logged at `warn`.
 

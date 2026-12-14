@@ -329,7 +329,7 @@ func TestErrorPayload(t *testing.T) {
 
 func TestDefaults(t *testing.T) {
 	g := New(Options{})
-	if g.o.Logger == nil || g.o.Metrics == nil || g.o.Tracer == nil {
+	if g.o.Logger == nil || g.o.Metrics == nil {
 		t.Fatal("defaults not set")
 	}
 	w := NewWebhooks(&kicks{}, nil, nil, nil, nil)

@@ -15,11 +15,6 @@ import (
 	"github.com/luminyra/moor"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/resil"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 // Headers of a forwarded request. The payload is the client's, as it came.
@@ -54,14 +49,11 @@ type Options struct {
 	// Node is this node's ID, sent to backends.
 	Node string
 	// Requester carries requests to backends; its subjects are the
-	// services' subjects.
+	// services' subjects. Wrap it with oteldove.Requester to trace
+	// forwarded requests and pass the trace context to backends.
 	Requester dove.Requester
 	Metrics   *Metrics
-	// Tracer and Propagator, when set, trace forwarded requests and pass
-	// the trace context to backends.
-	Tracer     trace.Tracer
-	Propagator propagation.TextMapPropagator
-	Logger     *slog.Logger
+	Logger    *slog.Logger
 }
 
 // Gateway answers client requests. Apply sets its services and limits.
@@ -88,9 +80,6 @@ func New(o Options) *Gateway {
 	}
 	if o.Metrics == nil {
 		o.Metrics = NewMetrics(nil, o.Logger, nil)
-	}
-	if o.Tracer == nil {
-		o.Tracer = tracenoop.NewTracerProvider().Tracer(scope)
 	}
 	g := &Gateway{o: o}
 	g.table.Store(&table{services: map[uint16]service{}})
@@ -208,24 +197,10 @@ func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identi
 	if id.Platform != "" {
 		headers[HeaderPlatform] = id.Platform
 	}
-	ctx, span := g.o.Tracer.Start(ctx, "send "+s.subject, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
-		attribute.String("messaging.system", "nats"),
-		attribute.String("messaging.operation.type", "send"),
-		attribute.String("messaging.destination.name", s.subject),
-		attribute.String("messaging.message.id", requestID),
-		attribute.String("pier.service", s.name),
-		attribute.Int64("pier.command", int64(req.Command)),
-	))
-	defer span.End()
-	if g.o.Propagator != nil {
-		g.o.Propagator.Inject(ctx, propagation.MapCarrier(headers))
-	}
 	answer, err := g.o.Requester.Request(ctx, dove.Message{ID: requestID, Topic: s.subject, Payload: req.Payload, Headers: headers})
 	if err != nil {
 		err = forwardError(err)
 		code, _ := Describe(err)
-		span.SetStatus(codes.Error, code)
-		span.SetAttributes(attribute.String("error.type", code))
 		g.o.Metrics.request(ctx, s.name, code, time.Since(start))
 		level := slog.LevelDebug
 		if code == CodeUnavailable || code == CodeTimeout {

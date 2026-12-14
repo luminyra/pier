@@ -9,10 +9,11 @@ require (
 	github.com/luminyra/dove v0.4.0
 	github.com/luminyra/dove/nats v0.4.0
 	github.com/luminyra/errs v0.2.0
-	github.com/luminyra/hail v0.2.0
+	github.com/luminyra/hail v0.3.0
 	github.com/luminyra/mint v0.1.0
 	github.com/luminyra/moor v0.2.0
 	github.com/luminyra/moor/nats v0.2.0
+	github.com/luminyra/obs/oteldove v0.2.0
 	github.com/luminyra/obs/telemetry v0.5.0
 	github.com/luminyra/resil v0.5.0
 	github.com/luminyra/seal v0.3.0
@@ -26,7 +27,6 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
-	go.opentelemetry.io/otel/trace v1.48.0
 )
 
 require (
@@ -58,6 +58,7 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0 // indirect
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
+	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
