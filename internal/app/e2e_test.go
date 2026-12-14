@@ -34,7 +34,9 @@ import (
 const (
 	issuer = "https://ward.test"
 	appID  = "app-1"
-	chat   = 1 << 16
+	// otherApp shares ward's pool of users with appID.
+	otherApp = "app-2"
+	chat     = 1 << 16
 )
 
 type logBuffer struct {
@@ -99,11 +101,16 @@ func startWard(t testing.TB) *ward {
 
 func (w *ward) token(user, sid, device, platform string, ttl time.Duration) string {
 	w.t.Helper()
+	return w.tokenFor(appID, user, sid, device, platform, ttl)
+}
+
+func (w *ward) tokenFor(aud, user, sid, device, platform string, ttl time.Duration) string {
+	w.t.Helper()
 	extra := map[string]any{"sid": sid, "platform": platform}
 	if device != "" {
 		extra["device_id"] = device
 	}
-	tok, err := w.signer.Sign(context.Background(), seal.Token{Subject: user, Audience: []string{appID}, TTL: ttl, Extra: extra})
+	tok, err := w.signer.Sign(context.Background(), seal.Token{Subject: user, Audience: []string{aud}, TTL: ttl, Extra: extra})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -231,7 +238,7 @@ listen:
   allowed_origins: [https://app.example.com]
 auth:
   issuer: %s
-  audience: [%s]
+  audience: [%s, %s]
   jwks_url: %s
 nats:
   url: %s
@@ -256,7 +263,7 @@ log:
   level: debug
 lifecycle:
   shutdown_timeout: 10s
-`, issuer, appID, jwks, natsURL, secret, forward)
+`, issuer, appID, otherApp, jwks, natsURL, secret, forward)
 }
 
 func get(t testing.TB, url string) (int, string) {
@@ -338,7 +345,7 @@ func TestEndToEnd(t *testing.T) {
 	if f, err = phone.Call(moor.KindRequest, gateway.CommandSetBackground, 5, []byte{1}, nil); err != nil || f.Flags != 0 {
 		t.Fatalf("background %+v, %v", f, err)
 	}
-	routes, err := be.locator.Lookup(t.Context(), "ada")
+	routes, err := be.locator.Lookup(t.Context(), gateway.UserKey(appID, "ada"))
 	if err != nil || len(routes) != 1 || !routes[0].Background || routes[0].Node != "node-a" {
 		t.Fatalf("routes %+v, %v", routes, err)
 	}
@@ -358,9 +365,26 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("foreign origin: %v %v", resp, err)
 	}
 
-	// A backend pushes to every device of the user.
+	// The same user, from ward's shared pool, signs in to another app on a
+	// tablet whose device ID equals the phone's: neither replaces the other.
+	tablet, err := testclient.TCP(p.addrs["tcp"].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tablet.Close()
+	if err := tablet.Auth(w.tokenFor(otherApp, "ada", "sid-3", "dev-1", "android", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = tablet.Call(moor.KindRequest, chat|1, 1, []byte("hi"), nil); err != nil || f.Flags != 0 {
+		t.Fatalf("tablet %+v, %v", f, err)
+	}
+	if req := <-be.seen; req.Headers[gateway.HeaderUser] != "ada" || req.Headers[gateway.HeaderApp] != otherApp {
+		t.Fatalf("tablet headers %v", req.Headers)
+	}
+
+	// A backend pushes to every device of the user in its app, and only there.
 	push := moor.Frame{Kind: moor.KindPush, Command: chat | 9, Payload: []byte("new message")}
-	if err := be.router.Deliver(t.Context(), push, moor.Target{User: "ada"}); err != nil {
+	if err := be.router.Deliver(t.Context(), push, moor.Target{User: appID + ":ada"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]*testclient.Client{"phone": phone, "browser": browser} {
@@ -369,28 +393,50 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("%s push %+v, %v", name, f, err)
 		}
 	}
-
-	// ward ends the browser's session.
-	body := []byte(fmt.Sprintf(`{"type":"session.ended","timestamp":"%s","data":{"appId":%q,"userId":"ada","sessionId":"sid-2","reason":"logout"}}`,
-		time.Now().UTC().Format(time.RFC3339), appID))
-	hook, _ := http.NewRequest(http.MethodPost, "http://"+p.addrs["webhook"].String()+"/hooks/ward", bytes.NewReader(body))
-	hook.Header.Set("Content-Type", "application/json")
-	hail.SetHeaders(hook.Header, "msg_1", time.Now(), body, secret)
-	hookResp, err := http.DefaultClient.Do(hook)
-	if err != nil {
+	if err := be.router.Deliver(t.Context(), moor.Frame{Kind: moor.KindPush, Command: chat | 9, Payload: []byte("tablet")},
+		moor.Target{User: otherApp + ":ada"}); err != nil {
 		t.Fatal(err)
 	}
-	hookResp.Body.Close()
-	if hookResp.StatusCode != http.StatusOK {
-		t.Fatalf("webhook: %d", hookResp.StatusCode)
+	if f, err := tablet.Next(moor.KindPush); err != nil || string(f.Payload) != "tablet" {
+		t.Fatalf("tablet push %+v, %v", f, err)
 	}
-	if h := <-forwarded; h.Get("Webhook-Id") != "msg_1" {
-		t.Fatalf("forwarded headers %v", h)
+
+	webhook := func(id, body string) {
+		t.Helper()
+		hook, _ := http.NewRequest(http.MethodPost, "http://"+p.addrs["webhook"].String()+"/hooks/ward", strings.NewReader(body))
+		hook.Header.Set("Content-Type", "application/json")
+		hail.SetHeaders(hook.Header, id, time.Now(), []byte(body), secret)
+		hookResp, err := http.DefaultClient.Do(hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hookResp.Body.Close()
+		if hookResp.StatusCode != http.StatusOK {
+			t.Fatalf("webhook: %d", hookResp.StatusCode)
+		}
+		if h := <-forwarded; h.Get("Webhook-Id") != id {
+			t.Fatalf("forwarded headers %v", h)
+		}
 	}
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	// ward ends the browser's session.
+	webhook("msg_1", fmt.Sprintf(`{"type":"session.ended","timestamp":"%s","data":{"appId":%q,"userId":"ada","sessionId":"sid-2","reason":"logout"}}`, now, appID))
 	f, err = browser.Next(moor.KindClose)
 	if reason, text := moor.ParseClose(f.Payload); err != nil || reason != gateway.ReasonSessionEnded || text != "session ended: logout" {
 		t.Fatalf("browser: %d %q %v", reason, text, err)
 	}
+
+	// The other app's user.deleted closes the tablet, and not the phone.
+	webhook("msg_2", fmt.Sprintf(`{"type":"user.deleted","timestamp":"%s","data":{"appId":%q,"user":{"userId":"ada"}}}`, now, otherApp))
+	f, err = tablet.Next(moor.KindClose)
+	if reason, _ := moor.ParseClose(f.Payload); err != nil || reason != gateway.ReasonUserDeleted {
+		t.Fatalf("tablet: %d %v", reason, err)
+	}
+	if f, err = phone.Call(moor.KindRequest, chat|1, 6, nil, nil); err != nil || f.Flags != 0 {
+		t.Fatalf("phone after the other app's kick %+v, %v", f, err)
+	}
+	<-be.seen
 
 	// Admin.
 	admin := "http://" + p.addrs["admin"].String()
@@ -428,7 +474,7 @@ func TestEndToEnd(t *testing.T) {
 	if err := <-stopped; err != nil {
 		t.Fatal(err)
 	}
-	if routes, _ := be.locator.Lookup(t.Context(), "ada"); len(routes) != 0 {
+	if routes, _ := be.locator.Lookup(t.Context(), gateway.UserKey(appID, "ada")); len(routes) != 0 {
 		t.Fatalf("routes left after drain: %+v", routes)
 	}
 }

@@ -107,7 +107,7 @@ func TestSetBackground(t *testing.T) {
 	if err != nil || f.Flags != 0 || len(f.Payload) != 0 {
 		t.Fatalf("response %+v, %v", f, err)
 	}
-	routes, _ := h.locator.Lookup(context.Background(), "cy")
+	routes, _ := h.locator.Lookup(context.Background(), UserKey(app, "cy"))
 	if len(routes) != 1 || !routes[0].Background {
 		t.Fatalf("routes %+v", routes)
 	}
@@ -127,7 +127,7 @@ func TestSetBackground(t *testing.T) {
 	if f, err := c.Call(moor.KindRequest, chat|1, 3, nil, func(f moor.Frame) { t.Errorf("unexpected %+v", f) }); err != nil || f.Flags != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
-	routes, _ = h.locator.Lookup(context.Background(), "cy")
+	routes, _ = h.locator.Lookup(context.Background(), UserKey(app, "cy"))
 	if routes[0].Background {
 		t.Fatal("still in the background")
 	}
@@ -136,6 +136,48 @@ func TestSetBackground(t *testing.T) {
 	h.locator.fail.Store(true)
 	if f, err := c.Call(moor.KindRequest, CommandSetBackground, 4, []byte{1}, nil); err != nil || f.Flags != 0 {
 		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+// TestSharedPool signs one user of a shared pool in to two apps: each app
+// sees only its own connections.
+func TestSharedPool(t *testing.T) {
+	h := newHarness(t, config.Limits{})
+	k := h.keys
+	if UserKey(app, "ada") != "app-1:ada" {
+		t.Fatalf("key %q", UserKey(app, "ada"))
+	}
+	// The same device in both apps: neither replaces the other.
+	mine := h.connect(k.token("ada", app, time.Hour, device("sid-1", "dev-ada", "ios")))
+	theirs := h.connect(k.token("ada", other, time.Hour, device("sid-2", "dev-ada", "ios")))
+	for name, c := range map[string]*testclient.Client{app: mine, other: theirs} {
+		if _, err := c.Call(moor.KindRequest, chat|1, 1, nil, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		req := <-h.seen
+		if req.Headers[HeaderUser] != "ada" || req.Headers[HeaderApp] != name {
+			t.Fatalf("%s: headers %v", name, req.Headers)
+		}
+		routes, err := h.locator.Lookup(context.Background(), UserKey(name, "ada"))
+		if err != nil || len(routes) != 1 {
+			t.Fatalf("%s: routes %+v, %v", name, routes, err)
+		}
+	}
+	if routes, _ := h.locator.Lookup(context.Background(), "ada"); len(routes) != 0 {
+		t.Fatalf("routes under the plain user: %+v", routes)
+	}
+
+	// A push to one app's user reaches only that app's devices.
+	push := moor.Frame{Kind: moor.KindPush, Command: chat | 9, Payload: []byte("yours")}
+	if err := h.node.Router().Deliver(context.Background(), push, moor.Target{User: UserKey(app, "ada")}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := mine.Next(moor.KindPush); err != nil || string(f.Payload) != "yours" {
+		t.Fatalf("push %+v, %v", f, err)
+	}
+	// A frame queued for theirs would come before this response.
+	if _, err := theirs.Call(moor.KindRequest, chat|1, 2, nil, func(f moor.Frame) { t.Errorf("other app got %+v", f) }); err != nil {
+		t.Fatal(err)
 	}
 }
 

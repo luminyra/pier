@@ -115,10 +115,10 @@ webhook:
 	}
 
 	for _, doc := range []string{
-		"auth: {issuer: '', audience: [''], jwks_url: 'x', algorithms: [HS256], leeway: -1s, query_parameter: ''}\nlisten: {tcp: '', ws: ''}\nnats: {url: ''}\nadmin: {address: nope}\nlimits: {rate: -1}\nwebhook: {address: ':1'}",
+		"auth: {issuer: '', audience: ['', 'a:b'], jwks_url: 'x', algorithms: [HS256], leeway: -1s, query_parameter: ''}\nlisten: {tcp: '', ws: ''}\nnats: {url: ''}\nadmin: {address: nope}\nlimits: {rate: -1}\nwebhook: {address: ':1'}",
 	} {
 		_, err := load(t, doc, nil)
-		for _, field := range []string{"auth.issuer", "auth.audience[0]", "auth.jwks_url", "auth.algorithms[0]", "auth.leeway", "query_parameter", "listen", "nats.url", "admin.address", "limits.rate", "webhook.secrets"} {
+		for _, field := range []string{"auth.issuer", "auth.audience[0]", "auth.audience[1]", "auth.jwks_url", "auth.algorithms[0]", "auth.leeway", "query_parameter", "listen", "nats.url", "admin.address", "limits.rate", "webhook.secrets"} {
 			if err == nil || !strings.Contains(err.Error(), field) {
 				t.Errorf("no problem with %s in\n%v", field, err)
 			}

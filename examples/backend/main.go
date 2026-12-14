@@ -110,7 +110,7 @@ func run(ctx context.Context, natsURL, listen, issuer, app string) error {
 		return err
 	}
 	responder := dove.NewResponder(calls, func(ctx context.Context, req dove.Message) (dove.Message, error) {
-		user := req.Headers["Pier-User"]
+		user, app := req.Headers["Pier-User"], req.Headers["Pier-App"]
 		if req.Headers["Pier-Command"] != fmt.Sprint(commandSend) {
 			return dove.Message{}, errs.New("unknown command", errs.Code.Attr("UNIMPLEMENTED"))
 		}
@@ -118,7 +118,8 @@ func run(ctx context.Context, natsURL, listen, issuer, app string) error {
 			return dove.Message{}, errs.New("empty message", errs.Code.Attr("INVALID_ARGUMENT"), errs.Public.Attr("Write something first."))
 		}
 		frame := moor.Frame{Kind: moor.KindPush, Command: commandMessage, Payload: fmt.Appendf(nil, "%s: %s", user, req.Payload)}
-		if err := router.Deliver(ctx, frame, moor.Target{User: user}); err != nil {
+		// pier keys connections by app and user, "<app>:<user>".
+		if err := router.Deliver(ctx, frame, moor.Target{User: app + ":" + user}); err != nil {
 			log.Printf("push: %v", err)
 		}
 		return dove.Message{Payload: []byte("sent")}, nil

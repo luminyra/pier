@@ -27,7 +27,7 @@ func newHook(t *testing.T, forward string) *hook {
 	t.Helper()
 	old, secret := hail.NewSecret(), hail.NewSecret()
 	h := &hook{t: t, secret: secret, kicks: &kicks{}}
-	h.w = NewWebhooks(h.kicks, []string{app}, nil, quiet, nil)
+	h.w = NewWebhooks(h.kicks, []string{app, other}, nil, quiet, nil)
 	h.w.Apply(config.Webhook{Secrets: []string{old.Encode(), secret.Encode()}, ForwardURL: forward, ForwardTimeout: time.Second})
 	h.server = httptest.NewServer(h.w)
 	t.Cleanup(h.server.Close)
@@ -57,6 +57,7 @@ func TestWebhookKicks(t *testing.T) {
 	for body, status := range map[string]int{
 		`{"type":"session.ended","data":{"appId":"app-1","userId":"u1","sessionId":"s1","reason":"logout"}}`: 204,
 		`{"type":"user.deleted","data":{"appId":"app-1","user":{"userId":"u2"}}}`:                            204,
+		`{"type":"user.deleted","data":{"appId":"app-2","user":{"userId":"u2"}}}`:                            204,
 		`{"type":"user.updated","data":{"appId":"app-1","user":{"userId":"u3","disabled":true}}}`:            204,
 		`{"type":"user.updated","data":{"appId":"app-1","user":{"userId":"u4","disabled":false}}}`:           204,
 		`{"type":"session.ended","data":{"appId":"app-9","userId":"u5","sessionId":"s5"}}`:                   204,
@@ -71,10 +72,12 @@ func TestWebhookKicks(t *testing.T) {
 	for _, k := range h.kicks.all() {
 		got[k.target.User] = k
 	}
+	// Each app's event closes only that app's connections of the user.
 	want := map[string]kick{
-		"u1": {ReasonSessionEnded, "session ended: logout", moor.Target{User: "u1", Session: "s1"}},
-		"u2": {ReasonUserDeleted, "user deleted", moor.Target{User: "u2"}},
-		"u3": {ReasonUserDisabled, "user disabled", moor.Target{User: "u3"}},
+		"app-1:u1": {ReasonSessionEnded, "session ended: logout", moor.Target{User: "app-1:u1", Session: "s1"}},
+		"app-1:u2": {ReasonUserDeleted, "user deleted", moor.Target{User: "app-1:u2"}},
+		"app-2:u2": {ReasonUserDeleted, "user deleted", moor.Target{User: "app-2:u2"}},
+		"app-1:u3": {ReasonUserDisabled, "user disabled", moor.Target{User: "app-1:u3"}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("kicks %+v", got)

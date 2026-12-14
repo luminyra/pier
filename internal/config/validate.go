@@ -98,8 +98,12 @@ func (c *Config) validateAuth(p *problems) {
 		p.add("auth.audience", "needs at least one app ID")
 	}
 	for i, aud := range a.Audience {
-		if aud == "" {
+		switch {
+		case aud == "":
 			p.add(at("auth.audience", i), "must not be empty")
+		case strings.Contains(aud, ":"):
+			// Connections are keyed "<app>:<user>".
+			p.add(at("auth.audience", i), "must not contain ':'")
 		}
 	}
 	if u, err := url.Parse(a.JWKSURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {

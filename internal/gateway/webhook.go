@@ -138,24 +138,27 @@ func (w *Webhooks) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.metrics.webhook(ctx, e.Type, status)
 }
 
-// act kicks the connections that the event ends.
+// act kicks the connections that the event ends. Connections are keyed by
+// app and user (UserKey), so an event closes only the connections of its
+// own app; ward sends apps that share a pool of users one event each.
 func (w *Webhooks) act(ctx context.Context, e event) error {
-	if !slices.Contains(w.apps, e.Data.AppID) {
+	app := e.Data.AppID
+	if !slices.Contains(w.apps, app) {
 		return nil
 	}
 	var reason moor.Reason
-	var text string
+	var text, user string
 	var target moor.Target
 	switch {
 	case e.Type == "session.ended" && e.Data.UserID != "" && e.Data.SessionID != "":
-		reason, text = ReasonSessionEnded, "session ended: "+e.Data.Reason
-		target = moor.Target{User: e.Data.UserID, Session: e.Data.SessionID}
+		reason, text, user = ReasonSessionEnded, "session ended: "+e.Data.Reason, e.Data.UserID
+		target = moor.Target{User: UserKey(app, user), Session: e.Data.SessionID}
 	case e.Type == "user.deleted" && e.Data.User.UserID != "":
-		reason, text = ReasonUserDeleted, "user deleted"
-		target = moor.Target{User: e.Data.User.UserID}
+		reason, text, user = ReasonUserDeleted, "user deleted", e.Data.User.UserID
+		target = moor.Target{User: UserKey(app, user)}
 	case e.Type == "user.updated" && e.Data.User.Disabled && e.Data.User.UserID != "":
-		reason, text = ReasonUserDisabled, "user disabled"
-		target = moor.Target{User: e.Data.User.UserID}
+		reason, text, user = ReasonUserDisabled, "user disabled", e.Data.User.UserID
+		target = moor.Target{User: UserKey(app, user)}
 	default:
 		return nil
 	}
@@ -164,7 +167,7 @@ func (w *Webhooks) act(ctx context.Context, e event) error {
 	}
 	w.metrics.kick(ctx, e.Type)
 	w.logger.InfoContext(ctx, "connections closed by webhook", slog.String("type", e.Type),
-		slog.String("user", target.User), slog.String("session", target.Session), slog.String("reason", e.Data.Reason))
+		slog.String("app", app), slog.String("user", user), slog.String("session", target.Session), slog.String("reason", e.Data.Reason))
 	return nil
 }
 

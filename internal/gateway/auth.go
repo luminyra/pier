@@ -11,9 +11,22 @@ import (
 	"github.com/luminyra/seal"
 )
 
-// AttrApp is the Identity.Attrs key of the app ID that the token was
-// issued for, its aud claim.
-const AttrApp = "app"
+// Identity.Attrs keys of a connection.
+const (
+	// AttrApp is the app ID that the token was issued for, its aud claim.
+	AttrApp = "app"
+	// AttrUser is the user ID, the token's sub claim, as backends see it
+	// in the Pier-User header.
+	AttrUser = "user"
+)
+
+// UserKey is the Identity.User of a connection: the app and the user,
+// "<app>:<user>". ward lets several apps share one pool of users, so the
+// same user signs in to each of them; keying connections and routes by the
+// app as well keeps one app's pushes, kicks and devices away from another's.
+// Backends target UserKey(app, user) to push to or kick a user's devices.
+// An app ID holds no ':', so the first one ends it.
+func UserKey(app, user string) string { return app + ":" + user }
 
 // TokenVerifier checks an access token, as *seal.Verifier does.
 type TokenVerifier interface {
@@ -65,15 +78,13 @@ func (a *Auth) Authenticate(ctx context.Context, h moor.Handshake) (moor.Identit
 	if err != nil {
 		return moor.Identity{}, authError(err)
 	}
-	if h.Current != nil && h.Current.Attrs[AttrApp] != id.Attrs[AttrApp] {
-		// moor compares the user, device, platform and session; the app
-		// is pier's to compare.
-		return moor.Identity{}, moor.ErrIdentityChanged
-	}
+	// On a refresh moor compares the user, which names the app, the
+	// device, platform and session.
 	return id, nil
 }
 
-// identity maps ward's claims: sub is the user, sid the session, device_id
+// identity maps ward's claims: the app and sub make the user (UserKey), sid
+// the session, device_id
 // the device, or the session when the client named no device, as browsers
 // do, and platform the platform, empty when the client named none.
 func (a *Auth) identity(c *seal.Claims) (moor.Identity, error) {
@@ -100,11 +111,11 @@ func (a *Auth) identity(c *seal.Claims) (moor.Identity, error) {
 		return moor.Identity{}, errNoAudience
 	}
 	return moor.Identity{
-		User:     c.Subject,
+		User:     UserKey(app, c.Subject),
 		Device:   device,
 		Session:  session,
 		Platform: platform,
 		Expires:  c.ExpiresAt,
-		Attrs:    map[string]string{AttrApp: app},
+		Attrs:    map[string]string{AttrApp: app, AttrUser: c.Subject},
 	}, nil
 }

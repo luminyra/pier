@@ -129,7 +129,8 @@ func (g *Gateway) Handle(ctx context.Context, req *moor.Request) error {
 	return g.forward(ctx, req, id, s)
 }
 
-// limitKey is the session, which outlives a reconnection, or the device.
+// limitKey is the session, which outlives a reconnection, or the app's
+// user and the device.
 func limitKey(id moor.Identity) string {
 	if id.Session != "" {
 		return id.Session
@@ -182,7 +183,7 @@ func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identi
 	defer cancel()
 	requestID := rand.Text()
 	headers := map[string]string{
-		HeaderUser:      id.User,
+		HeaderUser:      id.Attrs[AttrUser],
 		HeaderDevice:    id.Device,
 		HeaderApp:       id.Attrs[AttrApp],
 		HeaderCommand:   strconv.FormatUint(uint64(req.Command), 10),
