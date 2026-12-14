@@ -20,7 +20,7 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 
 ## Status
 
-First release, not yet tagged. The configuration and the error codes may still change before 1.0; the frame format is moor's version 1, which is stable.
+Released as v0.x. The configuration and the error codes may still change before 1.0; the frame format is moor's version 1, which is stable.
 
 ```sh
 go install github.com/luminyra/pier/cmd/pier@latest
