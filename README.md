@@ -107,7 +107,7 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `admin.allow_remote` | false | Serves `/status` to peers that are not on the loopback interface; probes and metrics are always served. |
 | `admin.disabled` | false | Turns the admin listener off. |
 | `log.level`, `log.format` | `info`, `json` | `debug` logs every connection and failed request. |
-| `telemetry` | none | `otlp_endpoint`, `otlp_insecure`, `trace_sample_ratio`, `metric_interval`, `prometheus`; see [obs](https://github.com/luminyra/obs). |
+| `telemetry` | none | `otlp_endpoint`, `otlp_insecure`, `otlp_logs`, `trace_sample_ratio`, `metric_interval`, `prometheus`; see [obs](https://github.com/luminyra/obs). |
 | `lifecycle` | `shutdown_timeout: 30s` | `start_timeout`, `drain_delay`, `shutdown_timeout`, …; see [srv](https://github.com/luminyra/srv). |
 
 A complete file:
@@ -382,21 +382,25 @@ Since the app has only the one URL, set `webhook.forward_url` to your backend's 
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
-| `pier_connections` | `transport`, `platform` | Admitted connections; `platform` is `ios`, `android`, `macos`, `windows`, `web`, `linux`, `other` or `unknown`. |
-| `pier_connections_pending` | | Connections still authenticating. |
+| `moor_connections` | `moor_transport`, `moor_platform` | Admitted connections; `moor_platform` is `ios`, `android`, `macos`, `windows`, `web`, `linux`, `other` or `unknown`. |
+| `moor_connections_pending` | | Connections still authenticating. |
+| `moor_connection_duration_seconds` | `moor_transport`, `moor_close_reason` | How long connections lasted, by why they ended. |
+| `moor_connection_events_total` | `moor_event`, `moor_close_reason`, `moor_transport` | `connected`, `disconnected`, `refused`, `overflow` and `refresh-failed`. |
+| `moor_messages_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
 | `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's. |
-| `pier_connection_events_total` | `event`, `reason` | `refused`, `overflow` and `refresh-failed`. |
-| `pier_push_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
 | `pier_kicks_total` | `event` | Connections closed by ward's webhooks, by webhook type. |
 | `pier_webhooks_total` | `event`, `status` | Webhooks received and the status answered. |
+| `go_*` | | Go runtime memory, allocations, goroutines, GC goal and limits, as the OpenTelemetry conventions name them. |
+
+The connection metrics come from [otelmoor](https://github.com/luminyra/obs/tree/main/otelmoor), so every moor-based service reports them under the same names.
 
 **Traces.** Each forwarded request gets a client span, `request <subject>`, from `oteldove.Requester`, and its trace context travels in the request headers; `oteldove.ResponderMiddleware` on the responder continues it as a server span.
 
-**Logs.** JSON by default. At `debug`, pier logs each connection and disconnection with the user, as `<app>:<user>`, device, session and reason, and each failed request; unavailable backends and timeouts are logged at `warn`.
+**Logs.** JSON by default; with `telemetry.otlp_logs` and an endpoint, each record also goes to the collector, linked to its trace. At `debug`, pier logs each connection and disconnection with the user, as `<app>:<user>`, device, session and reason, and each failed request; unavailable backends and timeouts are logged at `warn`.
 
 ## Development
 
-pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself. A standalone checkout builds once the module versions it requires (moor v0.2.0, dove v0.4.0) are released.
+pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself. A standalone checkout builds once the module versions it requires (moor v0.3.0, dove v0.4.0, obs otelmoor v0.1.0) are released.
 
 ```sh
 make check   # Formatting, module, vet and go fix checks; race tests with at least 90% coverage

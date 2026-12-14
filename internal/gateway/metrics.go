@@ -3,10 +3,13 @@ package gateway
 import (
 	"context"
 	"log/slog"
-	"sync"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/luminyra/moor"
+	"github.com/luminyra/obs/otelmoor"
+	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -29,23 +32,20 @@ func platformLabel(p string) string {
 	return "other"
 }
 
-// Metrics records pier's metrics and logs moor's events.
+// Metrics records pier's metrics and logs moor's events. The connection
+// metrics are otelmoor's: moor.connections, moor.connections.pending,
+// moor.connection.duration, moor.connection.events and
+// moor.messages.dropped.
 type Metrics struct {
 	logger   *slog.Logger
+	conns    *otelmoor.Metrics
 	requests metric.Float64Histogram
-	events   metric.Int64Counter
-	dropped  metric.Int64Counter
 	kicks    metric.Int64Counter
 	webhooks metric.Int64Counter
-
-	mu    sync.Mutex
-	conns map[connKey]int64
 }
 
-type connKey struct{ transport, platform string }
-
 // NewMetrics registers the instruments with mp, nil for none, and observes
-// stats for the connection gauges.
+// stats for the pending connections gauge.
 func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.Stats) *Metrics {
 	if mp == nil {
 		mp = noop.NewMeterProvider()
@@ -54,49 +54,24 @@ func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.
 		logger = slog.Default()
 	}
 	meter := mp.Meter(scope)
-	m := &Metrics{logger: logger, conns: map[connKey]int64{}}
+	m := &Metrics{logger: logger, conns: otelmoor.New(telemetry.New(telemetry.WithMeterProvider(mp)),
+		otelmoor.Config{Platforms: slices.Sorted(maps.Keys(platforms)), Stats: stats})}
 	m.requests, _ = meter.Float64Histogram("pier.request.duration", metric.WithUnit("s"),
 		metric.WithDescription("Duration of client requests by service and result code."),
 		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10))
-	m.events, _ = meter.Int64Counter("pier.connection.events",
-		metric.WithDescription("Connections refused or closed for overflow, and failed refreshes, by event and reason."))
-	m.dropped, _ = meter.Int64Counter("pier.push.dropped",
-		metric.WithDescription("Frames from other nodes that this node's inbox dropped because it fell behind."))
 	m.kicks, _ = meter.Int64Counter("pier.kicks",
 		metric.WithDescription("Kicks that ward's webhooks caused, by event type."))
 	m.webhooks, _ = meter.Int64Counter("pier.webhooks",
 		metric.WithDescription("Webhooks received, by event type and HTTP status answered."))
-	conns, _ := meter.Int64ObservableGauge("pier.connections",
-		metric.WithDescription("Admitted connections by transport and platform."))
-	pending, _ := meter.Int64ObservableGauge("pier.connections.pending",
-		metric.WithDescription("Connections still authenticating."))
-	_, _ = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
-		m.mu.Lock()
-		for k, n := range m.conns {
-			o.ObserveInt64(conns, n, metric.WithAttributes(attribute.String("transport", k.transport), attribute.String("platform", k.platform)))
-		}
-		m.mu.Unlock()
-		if stats != nil {
-			o.ObserveInt64(pending, int64(stats().Pending))
-		}
-		return nil
-	}, conns, pending)
 	return m
 }
 
-// Observe is moor's Server.Observe.
+// Observe is moor's Server.Observe: it records the event and logs it.
 func (m *Metrics) Observe(e moor.Event) {
+	m.conns.Observe(e)
 	ctx := context.Background()
 	switch e.Kind {
 	case moor.Connected, moor.Disconnected:
-		k := connKey{e.Transport, platformLabel(e.Identity.Platform)}
-		m.mu.Lock()
-		if e.Kind == moor.Connected {
-			m.conns[k]++
-		} else {
-			m.conns[k]--
-		}
-		m.mu.Unlock()
 		if m.logger.Enabled(ctx, slog.LevelDebug) {
 			attrs := []slog.Attr{slog.String("user", e.Identity.User), slog.String("device", e.Identity.Device),
 				slog.String("session", e.Identity.Session), slog.String("platform", e.Identity.Platform), slog.String("transport", e.Transport)}
@@ -106,7 +81,6 @@ func (m *Metrics) Observe(e moor.Event) {
 			m.logger.LogAttrs(ctx, slog.LevelDebug, e.Kind.String(), attrs...)
 		}
 	case moor.Refused, moor.Overflow, moor.RefreshFailed:
-		m.events.Add(ctx, 1, metric.WithAttributes(attribute.String("event", e.Kind.String()), attribute.String("reason", e.Reason.String())))
 		level := slog.LevelDebug
 		if e.Kind == moor.Overflow {
 			level = slog.LevelWarn
@@ -119,8 +93,6 @@ func (m *Metrics) Observe(e moor.Event) {
 			attrs = append(attrs, slog.Any("error", e.Err))
 		}
 		m.logger.LogAttrs(ctx, level, e.Kind.String(), attrs...)
-	case moor.Dropped:
-		m.dropped.Add(ctx, int64(e.Count))
 	}
 }
 

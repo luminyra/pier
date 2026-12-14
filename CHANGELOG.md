@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-15
+
+### Changed
+
+- **Breaking for dashboards:** the connection metrics come from obs `otelmoor`, under the names every moor-based service shares: `pier_connections` is `moor_connections` (labels `moor_transport`, `moor_platform`), `pier_connections_pending` is `moor_connections_pending`, `pier_connection_events_total` is `moor_connection_events_total` (labels `moor_event`, `moor_close_reason`, `moor_transport`; it now also counts `connected` and `disconnected`), and `pier_push_dropped_total` is `moor_messages_dropped_total`.
+
+### Added
+
+- `moor_connection_duration_seconds`, how long connections lasted, by transport and close reason.
+- Go runtime metrics (`go_memory_used_bytes`, `go_goroutine_count` and the rest of the OpenTelemetry conventions).
+- `telemetry.otlp_logs` sends log records to the OTLP collector as well, linked to their traces.
+
+### Dependencies
+
+- Requires moor v0.3.0, obs `telemetry` v0.6.0 and `otelmoor` v0.1.0.
+
 ## [0.2.0] - 2026-12-15
 
 ### Changed

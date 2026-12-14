@@ -104,6 +104,10 @@ func Run(ctx context.Context, args []string, o Options) error {
 			logger.Warn("telemetry not flushed", slog.Any("error", err))
 		}
 	}()
+	// With telemetry.otlp_logs, records also go to the collector. The
+	// error logger above stays as it was, so failed exports are not exported.
+	logger = slog.New(ins.LogHandler(logger.Handler()))
+	slog.SetDefault(logger)
 
 	nodeID := cfg.NodeID(o.Lookup, nil)
 	logger = logger.With(slog.String("node", nodeID))

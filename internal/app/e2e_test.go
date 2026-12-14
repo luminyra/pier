@@ -443,7 +443,7 @@ func TestEndToEnd(t *testing.T) {
 	if code, body := get(t, admin+"/readyz"); code != 200 {
 		t.Fatalf("readyz %d %s", code, body)
 	}
-	if code, body := get(t, admin+"/metrics"); code != 200 || !strings.Contains(body, "pier_request_duration") || !strings.Contains(body, `pier_connections{`) {
+	if code, body := get(t, admin+"/metrics"); code != 200 || !strings.Contains(body, "pier_request_duration") || !strings.Contains(body, `moor_connections{`) || !strings.Contains(body, "go_goroutine_count") {
 		t.Fatalf("metrics %d\n%s", code, body)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {

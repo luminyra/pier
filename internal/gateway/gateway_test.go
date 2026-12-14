@@ -296,7 +296,7 @@ func TestRefresh(t *testing.T) {
 			t.Errorf("refresh: %s, want %s", code, want)
 		}
 	}
-	if sum, ok := h.metric("pier.connection.events").(metricdata.Sum[int64]); !ok || len(sum.DataPoints) == 0 {
+	if sum, ok := h.metric("moor.connection.events").(metricdata.Sum[int64]); !ok || len(sum.DataPoints) == 0 {
 		t.Fatalf("no refresh-failed events: %+v", sum)
 	}
 }
