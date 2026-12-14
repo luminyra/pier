@@ -7,6 +7,7 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 - **Thin by design.** The high 16 bits of a command name a service, configured in one YAML file; pier forwards the payload untouched to `<rpc_prefix>.<subject>` with NATS request and reply, and returns the answer. Frames of one connection are forwarded one at a time, so a user's messages reach the backend in the order they were sent.
 - **ward's tokens.** Connections authenticate with [ward](https://github.com/luminyra/ward) access tokens, checked against its JWKS, and refresh them in band. ward's webhooks close the connections of ended sessions and of deleted or disabled users at once.
 - **Push from anywhere.** A backend delivers to a user's devices with a `moor.Router` on the same NATS cluster, whichever node holds them, and sees which devices are online and which apps are in the background.
+- **Apps kept apart.** Connections are keyed by app and user, so apps that share ward's pool of users never reach, replace or close each other's connections.
 - **Two transports, one frame format.** Raw TCP for native apps, WebSocket for browsers, optionally behind TLS, built on [moor](https://github.com/luminyra/moor).
 - **Operable.** Rate limits per session, graceful drain that moves clients to other nodes at a bounded rate, Prometheus metrics, traces, structured logs, and hot reload of services and limits.
 
@@ -46,7 +47,7 @@ push 0x18001: ada: hello
 response: sent
 ```
 
-The backend answered the request (command `0x00010001`, service 1, method 1) with `sent` and pushed `ada: hello` to every device of `ada` through a `moor.Router`; the push may arrive before or after the response. Without Docker, run `nats-server -js` and `make run`, which uses [examples/pier.yaml](examples/pier.yaml), instead of the compose file. `curl localhost:9901/metrics` shows pier's metrics.
+The backend answered the request (command `0x00010001`, service 1, method 1) with `sent` and pushed `ada: hello` to every device of `ada` in the app `demo`, the target `demo:ada`, through a `moor.Router`; the push may arrive before or after the response. Without Docker, run `nats-server -js` and `make run`, which uses [examples/pier.yaml](examples/pier.yaml), instead of the compose file. `curl localhost:9901/metrics` shows pier's metrics.
 
 ## Commands
 
@@ -72,7 +73,7 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `listen.allowed_origins` | none | Browser origins allowed to upgrade, such as `https://app.example.com`, or `"*"`. Requests without an `Origin`, as native apps send, and same-origin requests are always allowed. |
 | `tls.cert_file`, `tls.key_file`, `tls.certificates` | none | Serve TLS on both listeners; certificates reload when their files change ([mint](https://github.com/luminyra/mint)). |
 | `auth.issuer` | required | ward's `issuer` setting, the tokens' `iss`. |
-| `auth.audience` | required | The app IDs whose tokens are accepted, the tokens' `aud`. |
+| `auth.audience` | required | The app IDs whose tokens are accepted, the tokens' `aud`; no `:` in them. |
 | `auth.jwks_url` | required | ward's `/.well-known/jwks.json`. |
 | `auth.jwks.ttl`, `min_refresh`, `max_stale`, `allow_http` | `1h`, `1m`, `1h`, false | Key caching ([seal](https://github.com/luminyra/seal)); `allow_http` permits a plain `http` URL outside loopback. |
 | `auth.algorithms` | RS256, ES256, EdDSA | Accepted signing algorithms. |
@@ -174,7 +175,7 @@ Integers are big-endian. Kinds: 1 Auth, 2 AuthOK, 3 Ping, 4 Pong, 5 Request, 6 R
 
 ### Signing in
 
-The client signs in to ward first and gets an access token and a refresh token. Native apps should tell ward their `deviceId` and `platform` at sign-in, so that the token carries them; pier keys the connection by that device, and a second connection of the same device replaces the first (Close reason 3, `replaced`). A token without a device, as browsers have, uses its session as the device.
+The client signs in to ward first and gets an access token and a refresh token. Native apps should tell ward their `deviceId` and `platform` at sign-in, so that the token carries them; pier keys the connection by that device, and a second connection of the same device to the same app replaces the first (Close reason 3, `replaced`). A token without a device, as browsers have, uses its session as the device.
 
 - Over **TCP**, the first frame is Auth, with the access token as its payload.
 - Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or, from a browser, in the `access_token` query parameter (`auth.query_parameter`), or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
@@ -260,7 +261,7 @@ Requests for service `{id: 1, name: chat}` arrive on `im.rpc.chat`, as [dove](ht
 
 | Header | Value |
 | --- | --- |
-| `Pier-User` | The user ID, the token's `sub`. |
+| `Pier-User` | The user ID, the token's `sub`. Push and kick by `<Pier-App>:<Pier-User>`, as [below](#pushing-to-devices). |
 | `Pier-Session` | The session ID, the token's `sid`. |
 | `Pier-Device` | The device ID, the token's `device_id`, or the session ID without one. |
 | `Pier-Platform` | The token's `platform`, such as `ios`; absent without one. |
@@ -306,7 +307,9 @@ An error's outermost `errs.Code` becomes the client's `code`, and its `errs.Publ
 
 ### Pushing to devices
 
-Backends push with a `moor.Router` that shares pier's route bucket and push prefix; they need no node IDs, which the routes name:
+Backends push with a `moor.Router` that shares pier's route bucket and push prefix; they need no node IDs, which the routes name.
+
+pier keys every connection by **app and user**: moor's user is `<app>:<user>`, the `Pier-App` and `Pier-User` headers joined by a colon, such as `01J9ZQ4M3V6B7N8P9R0S1T2U3W:0193c1d2-…`. ward lets several apps share one pool of users, so the same user ID signs in to each of them; with the app in the key, a backend of one app reaches only that app's devices, a device signing in to one app does not replace its connection to another, and ward's webhooks for one app close only that app's connections. So every `moor.Target`, `Lookup` and route that a backend handles names `app + ":" + user`, never the bare user ID:
 
 ```go
 nc, err := natsgo.Connect(natsURL)
@@ -327,16 +330,22 @@ if err != nil {
 }
 router := &moor.Router{Locator: locator, Publisher: direct}
 
-// A new message for bob's devices, except the sender's own connection:
+// In a request handler: the app, the sender and the sender's session.
+app, sender, senderSession := req.Headers["Pier-App"], req.Headers["Pier-User"], req.Headers["Pier-Session"]
+
+// A new message for bob's devices in this app, and for the sender's other
+// devices in it, except the connection that sent it:
 err = router.Deliver(ctx, moor.Frame{Kind: moor.KindPush, Command: cmdNewMessage, Payload: body},
-	moor.Target{User: "bob"},
-	moor.Target{User: sender, Except: senderSession},
+	moor.Target{User: app + ":" + "bob"},
+	moor.Target{User: app + ":" + sender, Except: senderSession},
 )
 ```
 
-`Deliver` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `router.Kick(ctx, moor.Reason(500), "…", target)` closes connections the same way.
+A target of the bare user ID matches no connection, so nothing is delivered. In the route bucket, moor's NATS locator keeps keys of letters, digits, `-` and `_` as they are and stores others, such as these with their `:`, as `=` and their base64url; backends never see that, as they pass and get the plain `<app>:<user>`.
 
-`locator.Lookup(ctx, user)` returns the user's routes, with `Platform`, `Session`, `Node` and `Background`: when no route is in the foreground, send an offline push notification, for example with [beam](https://github.com/luminyra/beam) and the tokens ward holds. `locator.Watch` reports every change, for presence.
+`Deliver` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `router.Kick(ctx, moor.Reason(500), "…", moor.Target{User: app + ":" + user})` closes connections the same way.
+
+`locator.Lookup(ctx, app+":"+user)` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when no route is in the foreground, send an offline push notification, for example with [beam](https://github.com/luminyra/beam) and the tokens ward holds. `locator.Watch` reports every change, for presence, of every app: a route's `User` is the key, so split it at the first `:` (app IDs hold none) and skip other apps' routes.
 
 ### Hearing from ward
 
@@ -347,13 +356,15 @@ curl -s "${admin[@]}" -d '{"url":"http://pier.chat.svc:8080/hooks/ward"}' "$base
 # {"app":{...},"secret":"whsec_..."}
 ```
 
-and put the secret in `webhook.secrets`. pier verifies each webhook ([Standard Webhooks](https://www.standardwebhooks.com), with [hail](https://github.com/luminyra/hail)) and, for apps in `auth.audience`, closes connections on every node:
+and put the secret in `webhook.secrets`; with several apps in `auth.audience`, point each app's webhook at pier and list each secret. pier verifies each webhook ([Standard Webhooks](https://www.standardwebhooks.com), with [hail](https://github.com/luminyra/hail)) and, for apps in `auth.audience`, closes connections of the event's `appId` on every node, by the key `<appId>:<userId>`:
 
 | Webhook | pier closes |
 | --- | --- |
 | `session.ended` | The session's connections, with reason 500 and ward's reason in the text. |
-| `user.deleted` | All of the user's connections, with reason 501. |
-| `user.updated` with `disabled: true` | All of the user's connections, with reason 502. |
+| `user.deleted` | All of the user's connections to the app, with reason 501. |
+| `user.updated` with `disabled: true` | All of the user's connections to the app, with reason 502. |
+
+A webhook never closes another app's connections. Apps that share a pool of users each hear of every change to its users, so a user deleted or disabled in the pool gets one webhook per app, and each closes that app's connections.
 
 Since the app has only the one URL, set `webhook.forward_url` to your backend's own receiver: pier passes every verified webhook on unchanged, body and `Webhook-*` headers, so the backend can verify it with the same secret, and answers ward with the backend's status. A backend that fails, answers 5xx or takes longer than `forward_timeout` makes pier answer 502, so ward retries; a failed kick makes pier answer 503. Retries are harmless: closing a closed session does nothing.
 
@@ -367,7 +378,7 @@ Since the app has only the one URL, set `webhook.forward_url` to your backend's 
 
 **Scaling.** One node holds hundreds of thousands of idle connections (moor measures about 10 KB each); requests cost one NATS round trip. Scale backends independently: each is a queue group.
 
-**Metrics** (Prometheus on `/metrics`, or OTLP):
+**Metrics** (Prometheus on `/metrics`, or OTLP), none labeled by user, app or session:
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
@@ -381,7 +392,7 @@ Since the app has only the one URL, set `webhook.forward_url` to your backend's 
 
 **Traces.** Each forwarded request gets a client span, `request <subject>`, from `oteldove.Requester`, and its trace context travels in the request headers; `oteldove.ResponderMiddleware` on the responder continues it as a server span.
 
-**Logs.** JSON by default. At `debug`, pier logs each connection and disconnection with the user, device, session and reason, and each failed request; unavailable backends and timeouts are logged at `warn`.
+**Logs.** JSON by default. At `debug`, pier logs each connection and disconnection with the user, as `<app>:<user>`, device, session and reason, and each failed request; unavailable backends and timeouts are logged at `warn`.
 
 ## Development
 
@@ -395,7 +406,7 @@ make image   # The pier:dev image, built from the workspace root
 make help    # Every target
 ```
 
-The tests run pier in process against an embedded NATS server with JetStream, with tokens signed by a test key served as a JWKS: they connect over TCP, TLS and WebSocket, forward requests to a responder, map its errors, refresh tokens, set the background flag, push through a backend's `moor.Router`, close a session by a signed webhook and drain. The examples are tested too.
+The tests run pier in process against an embedded NATS server with JetStream, with tokens signed by a test key served as a JWKS: they connect over TCP, TLS and WebSocket, forward requests to a responder, map its errors, refresh tokens, set the background flag, push through a backend's `moor.Router`, keep two apps of one shared pool of users apart, close a session and a user by signed webhooks and drain. The examples are tested too.
 
 ## License
 

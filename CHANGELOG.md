@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - Unreleased
+
+### Changed
+
+- **Breaking for backends:** connections and routes are keyed by app and user. moor's user is `<app>:<user>`, the token's accepted `aud` and its `sub`, so apps that share ward's pool of users no longer reach each other's devices: a push or kick for one app's user reaches only that app's connections, a device signing in to one app no longer replaces its connection to another, and routes are per app. Backends now push, kick and look up routes with `moor.Target{User: app + ":" + user}` and `locator.Lookup(ctx, app+":"+user)`, from the `Pier-App` and `Pier-User` headers, which keep the plain app and user IDs.
+- ward's webhooks close only the connections of the event's app, `<appId>:<userId>`; in a shared pool, ward's one `user.deleted` or `user.updated` per app closes each app's connections in turn.
+- `auth.audience` refuses app IDs that contain `:`.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
