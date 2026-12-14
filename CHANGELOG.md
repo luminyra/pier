@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - Unreleased
+
+### Added
+
+- A long-connection gateway for instant messaging clients over TCP and WebSocket, optionally behind TLS, built on moor, configured by one strictly decoded YAML file, with `pier check` and `pier version`.
+- Authentication with ward access tokens against its JWKS: the user, session, device, platform and app come from the token's claims; WebSocket clients may send the token in a header, a query parameter or an Auth frame; tokens refresh in band.
+- Forwarding of client requests over NATS request and reply to the service that the command's high 16 bits name, with the payload untouched and the identity in `Pier-*` headers; one connection's requests in order; per-service timeouts; the backend's error codes and public messages, and pier's own, in a JSON error payload.
+- Service 0, pier's own, with `SetBackground`, which records whether the app is in the background in the cluster's routes.
+- Pushes from backends through a `moor.Router` sharing pier's route bucket and push prefix.
+- ward's webhooks, verified as Standard Webhooks with several secrets: ended sessions and deleted or disabled users are closed on every node, and every webhook can be passed on to the app's backend.
+- A rate limit per session, graceful drain at a bounded rate, a loopback admin listener with health, readiness, Prometheus metrics and status, traces of forwarded requests, and hot reload of services, limits and webhook secrets.

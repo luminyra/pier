@@ -1,0 +1,37 @@
+# NATS and pier. Build the image first, from the pier directory:
+#
+#	make image
+#	docker compose -f examples/compose.yaml up
+#
+# Then run the example backend and client on the host:
+#
+#	go run ./examples/backend
+#	go run ./examples/client -text hello
+name: pier-demo
+
+services:
+  nats:
+    image: nats:2.12
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+
+  pier:
+    image: pier:dev
+    depends_on: [nats]
+    volumes:
+      - ./pier.yaml:/etc/pier/pier.yaml:ro
+    environment:
+      # Inside the container, listen on every interface and reach NATS and
+      # the example backend on the host.
+      PIER_LISTEN_TCP: ":7000"
+      PIER_LISTEN_WS: ":7001"
+      PIER_ADMIN_ADDRESS: ":9901"
+      PIER_NATS_URL: nats://nats:4222
+      PIER_AUTH_JWKS_URL: http://host.docker.internal:9000/.well-known/jwks.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:7000:7000"
+      - "127.0.0.1:7001:7001"
+      - "127.0.0.1:9901:9901"
