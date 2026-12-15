@@ -8,9 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
-	"strings"
-	"time"
 
 	"github.com/luminyra/conf"
 	dovenats "github.com/luminyra/dove/nats"
@@ -149,38 +146,10 @@ func register(c *ioc.Container, w wiring) {
 	c.Provide(newService)
 }
 
-// newVerifier verifies ward's access tokens. With jwks_url, ward's keys are
-// fetched there instead of at <issuer>/.well-known/jwks.json.
+// newVerifier verifies ward's access tokens, with ward's keys from jwks_url
+// when it is set.
 func newVerifier(a config.Auth) (*ward.Verifier, error) {
-	jwks := a.JWKS
-	if a.JWKSURL != "" {
-		from := strings.TrimSuffix(a.Issuer, "/") + "/.well-known/jwks.json"
-		to, err := url.Parse(a.JWKSURL)
-		if err != nil {
-			return nil, err
-		}
-		base := http.DefaultTransport
-		if jwks.Client != nil && jwks.Client.Transport != nil {
-			base = jwks.Client.Transport
-		}
-		jwks.Client = &http.Client{Timeout: 10 * time.Second, Transport: keysAt{from: from, to: to, next: base}}
-	}
-	return ward.NewVerifier(ward.VerifierConfig{Issuer: a.Issuer, Apps: a.Apps, JWKS: jwks, Leeway: a.Leeway})
-}
-
-// keysAt sends the request for one URL, that of ward's keys, to another.
-type keysAt struct {
-	from string
-	to   *url.URL
-	next http.RoundTripper
-}
-
-func (k keysAt) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.String() == k.from {
-		r = r.Clone(r.Context())
-		r.URL, r.Host = k.to, k.to.Host
-	}
-	return k.next.RoundTrip(r)
+	return ward.NewVerifier(ward.VerifierConfig{Issuer: a.Issuer, Apps: a.Apps, JWKSURL: a.JWKSURL, JWKS: a.JWKS, Leeway: a.Leeway})
 }
 
 // Service is the assembled pier process: the client listeners, the admin

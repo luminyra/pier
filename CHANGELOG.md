@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-15
+
+### Changed
+
+- `auth.jwks_url` is passed to ward's SDK (`VerifierConfig.JWKSURL`, sdk v0.4.2) instead of being reached by rewriting requests in the key-set client, which now keeps seal's defaults, its timeout included.
+
+### Dependencies
+
+- Requires ward `sdk` v0.4.2.
+
 ## [0.4.0] - 2026-12-15
 
 ### Changed

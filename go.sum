@@ -93,8 +93,8 @@ github.com/luminyra/ward/api v0.3.0 h1:9oNV/hClfdx0yfWjMRh9NYJxnmRVrVzFfMoIjFtZs
 github.com/luminyra/ward/api v0.3.0/go.mod h1:3yVBzr5Z15OSEDKo3+J3i0aHDqMUDO8YfuTJZ8lP7Zk=
 github.com/luminyra/ward/event v0.1.0 h1:uhs4ci1FBPdqfFH7wQ/Q0aurQ38O5aTbLzzCtkANhAA=
 github.com/luminyra/ward/event v0.1.0/go.mod h1:VIxsumWhkGgcmyZTZ7L6baK+K889UccvzRZJecsSIKA=
-github.com/luminyra/ward/sdk v0.4.1 h1:Jh55RZ6ugkdAv6sbuJjCNoqG/aazMrhp950DSHjMFgM=
-github.com/luminyra/ward/sdk v0.4.1/go.mod h1:ILWqRvcEWrQlCqIIQeA6/TcjdNVjRrQz72Rzg/zgr64=
+github.com/luminyra/ward/sdk v0.4.2 h1:l6PvnGm2jTMJUQjAkH2HjKNNqfV6wKB1v3WdhxBOGp8=
+github.com/luminyra/ward/sdk v0.4.2/go.mod h1:ILWqRvcEWrQlCqIIQeA6/TcjdNVjRrQz72Rzg/zgr64=
 github.com/minio/highwayhash v1.0.4-0.20251030100505-070ab1a87a76 h1:KGuD/pM2JpL9FAYvBrnBBeENKZNh6eNtjqytV6TYjnk=
 github.com/minio/highwayhash v1.0.4-0.20251030100505-070ab1a87a76/go.mod h1:GGYsuwP/fPD6Y9hMiXuapVvlIUEhFhMTh0rxU3ik1LQ=
 github.com/nats-io/jwt/v2 v2.8.1 h1:V0xpGuD/N8Mi+fQNDynXohVvp7ZztevW5io8CUWlPmU=

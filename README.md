@@ -79,7 +79,7 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `auth.jwks.ttl`, `min_refresh`, `max_stale`, `allow_http` | `1h`, `1m`, `1h`, false | Key caching ([seal](https://github.com/luminyra/seal)); `allow_http` permits a plain `http` URL outside loopback. |
 | `auth.leeway` | `30s` | Allowed clock skew. |
 | `auth.query_parameter` | `access_token` | Query parameter that may carry a browser's token; `"-"` turns it off. |
-| `auth.identity.secret`, `secret_file` | none | Signs the `Identity-*` headers of forwarded requests: base64 of at least 32 bytes, such as `openssl rand -base64 48`, the value backends list in the ward SDK's `gateway_secrets`. The file is read again on every reload. Without one the headers go unsigned. |
+| `auth.identity.secret`, `secret_file` | none | Signs the `Identity-*` headers of forwarded requests: base64 of at least 32 bytes, such as `openssl rand -base64 48`, the value backends list in the ward SDK's `gateway_secrets` and the one quay (v0.4.0 and later) takes in its own `auth.identity.secret`, so one secret serves both gateways. The file is read again on every reload. Without one the headers go unsigned. |
 | `nats.url` | `nats://127.0.0.1:4222` | NATS servers, comma-separated. |
 | `nats.creds_file` | none | NATS credentials file. |
 | `nats.rpc_prefix` | `im.rpc` | Requests go to `<rpc_prefix>.<subject>`. |
