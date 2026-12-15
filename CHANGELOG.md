@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
+Released as `v0.5.1`.
+
+- NATS is opened with dove/nats `Connect`, which also logs reconnections as before; requires ward sdk v0.5.0, hail v0.7.0 and seal v0.6.0.
+
 ## [0.5.0] - 2026-12-15
 
 Released as `v0.5.0`.
