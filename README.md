@@ -186,6 +186,7 @@ Integers are big-endian. Kinds: 1 Auth, 2 AuthOK, 3 Ping, 4 Pong, 5 Request, 6 R
 The client signs in to ward first and gets an access token and a refresh token. Native apps should tell ward their `deviceId` and `platform` at sign-in, so that the token carries them; pier keys the connection by that device, and a second connection of the same device to the same app replaces the first (Close reason 3, `replaced`). A token without a device, as browsers have, uses its session as the device.
 
 - Over **TCP**, the first frame is Auth, with the access token as its payload.
+- **Upgrade browser clients before deployment.** The default for `auth.query_parameter` is now `-`. Move clients to Auth frames or set `auth.query_parameter: access_token` explicitly for compatibility. Query credentials can appear in access logs.
 - Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or explicitly enable a query parameter with `auth.query_parameter: access_token`, or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
 
 pier answers with AuthOK, whose payload holds the idle timeout in milliseconds, the server time and the session ID (ward's `sid`), or with Close reason 1, `unauthorized`. Send nothing else before AuthOK.

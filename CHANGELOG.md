@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- Disable WebSocket query credentials by default and report unsigned identity forwarding in logs and admin status.
+- Disable WebSocket query credentials by default. Move browser clients to an Auth frame or explicitly set auth.query_parameter to access_token before upgrading. Unsigned identity forwarding is reported in logs and admin status.
 
 ## [0.4.2] - 2026-12-15
 
