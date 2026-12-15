@@ -42,7 +42,7 @@ const (
 func Service(command uint32) uint16 { return uint16(command >> 16) }
 
 // Method returns the method of a command, its low 16 bits.
-func Method(command uint32) uint16 { return uint16(command) }
+func Method(command uint32) uint16 { return uint16(command & 0xffff) }
 
 // Command returns the command of a service's method.
 func Command(service, method uint16) uint32 { return uint32(service)<<16 | uint32(method) }
@@ -179,7 +179,7 @@ func (e *Error) Error() string {
 
 // Payload returns the JSON payload of e.
 func (e *Error) Payload() []byte {
-	b, _ := json.Marshal(e)
+	b, _ := json.Marshal(e) //nolint:errchkjson // two string fields: Marshal cannot fail
 	return b
 }
 
