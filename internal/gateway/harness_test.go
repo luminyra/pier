@@ -119,7 +119,11 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	t.Helper()
 	h := &harness{t: t, keys: newKeys(t), locator: &locator{}, reader: sdkmetric.NewManualReader(), seen: make(chan dove.Message, 16)}
 	exchange := dove.NewExchange(dove.ExchangeConfig{MaxPayload: 4096})
-	t.Cleanup(func() { exchange.Close() })
+	t.Cleanup(func() {
+		if err := exchange.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	calls, err := exchange.Answer("chat", "chat")
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +132,11 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	if err := responder.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { responder.Close() })
+	t.Cleanup(func() {
+		if err := responder.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	metrics := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader)), logger, func() moor.Stats { return h.node.Stats() })
@@ -158,7 +166,11 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	if err := h.node.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.node.Close() })
+	t.Cleanup(func() {
+		if err := h.node.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return h
 }
 
@@ -186,11 +198,11 @@ func (h *harness) answer(ctx context.Context, req dove.Message) (dove.Message, e
 
 func (h *harness) connect(token string) *testclient.Client {
 	h.t.Helper()
-	c, err := testclient.TCP(h.node.TCPAddr().String())
+	c, err := testclient.TCP(h.t.Context(), h.node.TCPAddr().String())
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	h.t.Cleanup(func() { c.Close() })
+	h.t.Cleanup(c.Discard)
 	if err := c.Auth(token); err != nil {
 		h.t.Fatal(err)
 	}

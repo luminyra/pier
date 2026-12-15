@@ -85,7 +85,7 @@ func TestWebhooks(t *testing.T) {
 	shared, mine := hail.NewSecret(), hail.NewSecret()
 	post := func(body string, secret hail.Secret) int {
 		t.Helper()
-		req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(body))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,9 @@ func TestWebhooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
 		return resp.StatusCode
 	}
 	ended := `{"type":"session.ended","data":{"appId":"app-1","userId":"u1","sessionId":"s1","reason":"logout"}}`

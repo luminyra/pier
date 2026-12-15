@@ -104,11 +104,17 @@ admin: {address: 127.0.0.1:0, allow_remote: true}
 `, cert, key, issuer, appID, w.url, natsURL))
 	token := w.token("ada", "sid-1", "dev-1", "macos", time.Hour)
 
-	conn, err := tls.Dial("tcp", p.addrs["tcp"].String(), &tls.Config{InsecureSkipVerify: true})
+	dialer := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}
+	raw, err := dialer.DialContext(t.Context(), "tcp", p.addrs["tcp"].String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	conn := raw.(*tls.Conn)
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if _, err := conn.Write(moor.AppendFrame(nil, moor.Frame{Kind: moor.KindAuth, ID: 1, Payload: []byte(token)})); err != nil {
 		t.Fatal(err)
 	}
@@ -120,11 +126,11 @@ admin: {address: 127.0.0.1:0, allow_remote: true}
 	}
 
 	// The query parameter is off, so the upgrade waits for an Auth frame.
-	c, resp, err := testclient.WSS(t.Context(), "wss://"+p.addrs["ws"].String()+"/?access_token="+token, http.Header{"Origin": {"https://anywhere.example"}})
+	c, status, err := testclient.WSS(t.Context(), "wss://"+p.addrs["ws"].String()+"/?access_token="+token, http.Header{"Origin": {"https://anywhere.example"}})
 	if err != nil {
-		t.Fatalf("upgrade: %v %v", resp, err)
+		t.Fatalf("upgrade: %d %v", status, err)
 	}
-	defer c.Close()
+	defer c.Discard()
 	if err := c.Auth(token); err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +151,18 @@ nats: {url: %q}
 admin: {address: 127.0.0.1:0}
 `, issuer, appID, w.url, natsURL))
 	admin := p.addrs["admin"].String()
-	req, _ := http.NewRequest(http.MethodGet, "http://"+admin+"/status", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+admin+"/status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Host = "pier.example.com"
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status by name: %d", resp.StatusCode)
 	}
@@ -217,11 +228,11 @@ ward: {events: {group: pier-test}}
 	publish := wardStream(t, natsURL)
 	waitLog(t, p.log, "consuming ward's events")
 
-	phone, err := testclient.TCP(p.addrs["tcp"].String())
+	phone, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer phone.Close()
+	defer phone.Discard()
 	if err := phone.Auth(w.token("bo", "sid-b", "dev-b", "android", time.Hour)); err != nil {
 		t.Fatal(err)
 	}

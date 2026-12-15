@@ -41,8 +41,9 @@ func main() {
 	app := flag.String("app", "demo", "aud of the tokens, in pier's auth.apps")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx, *natsURL, *listen, *issuer, *app); err != nil {
+	err := run(ctx, *natsURL, *listen, *issuer, *app)
+	stop()
+	if err != nil {
 		log.Fatal(err)
 	}
 }
@@ -76,11 +77,17 @@ func run(ctx context.Context, natsURL, listen, issuer, app string) error {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		fmt.Fprintln(w, token)
+		if _, err := fmt.Fprintln(w, token); err != nil {
+			log.Printf("token: %v", err)
+		}
 	})
 	server := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { log.Print(server.ListenAndServe()) }()
-	defer server.Close()
+	defer func() {
+		if err := server.Close(); err != nil {
+			log.Printf("close: %v", err)
+		}
+	}()
 
 	conn, err := natsgo.Connect(natsURL, natsgo.MaxReconnects(-1))
 	if err != nil {
@@ -137,7 +144,7 @@ func run(ctx context.Context, natsURL, listen, issuer, app string) error {
 	}
 	log.Printf("chat backend on NATS %s; tokens at http://%s/token?user=ada&device=laptop", natsURL, listen)
 	<-ctx.Done()
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	return responder.Shutdown(shutdown)
 }

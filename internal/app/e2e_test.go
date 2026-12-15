@@ -151,7 +151,11 @@ func startBackend(t testing.TB, natsURL string) *backend {
 	if err := responder.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { responder.Close() })
+	t.Cleanup(func() {
+		if err := responder.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	js, err := jetstream.New(conn)
 	if err != nil {
 		t.Fatal(err)
@@ -316,12 +320,21 @@ func waitLog(t testing.TB, log *logBuffer, what string) {
 
 func get(t testing.TB, url string) (int, string) {
 	t.Helper()
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return resp.StatusCode, string(b)
 }
 
@@ -335,11 +348,11 @@ func TestEndToEnd(t *testing.T) {
 	waitLog(t, p.log, "consuming ward's events")
 
 	// A phone over TCP.
-	phone, err := testclient.TCP(p.addrs["tcp"].String())
+	phone, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer phone.Close()
+	defer phone.Discard()
 	if err := phone.Auth(w.token("ada", "sid-1", "dev-1", "ios", time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -403,27 +416,27 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// A browser over WebSocket, without a device ID.
-	browser, resp, err := testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/",
+	browser, status, err := testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/",
 		http.Header{"Authorization": {"Bearer " + w.token("ada", "sid-2", "", "", time.Hour)}, "Origin": {"https://app.example.com"}})
 	if err != nil {
-		t.Fatalf("upgrade: %v %v", resp, err)
+		t.Fatalf("upgrade: %d %v", status, err)
 	}
-	defer browser.Close()
+	defer browser.Discard()
 	if err := browser.Auth(""); err != nil {
 		t.Fatal(err)
 	}
-	if _, resp, err := testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/",
-		http.Header{"Origin": {"https://evil.example.com"}}); err == nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign origin: %v %v", resp, err)
+	if _, status, err := testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/",
+		http.Header{"Origin": {"https://evil.example.com"}}); err == nil || status != http.StatusForbidden {
+		t.Fatalf("foreign origin: %d %v", status, err)
 	}
 
 	// The same user, from ward's shared pool, signs in to another app on a
 	// tablet whose device ID equals the phone's: neither replaces the other.
-	tablet, err := testclient.TCP(p.addrs["tcp"].String())
+	tablet, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tablet.Close()
+	defer tablet.Discard()
 	if err := tablet.Auth(w.tokenFor(otherApp, "ada", "sid-3", "dev-1", "android", time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -465,13 +478,18 @@ func TestEndToEnd(t *testing.T) {
 	body := fmt.Sprintf(`{"type":"user.deleted","timestamp":"%s","data":{"appId":%q,"user":{"userId":"ada"}}}`, time.Now().UTC().Format(time.RFC3339), otherApp)
 	post := func(body string) int {
 		t.Helper()
-		hook, _ := http.NewRequest(http.MethodPost, "http://"+p.addrs["webhook"].String()+"/hooks/ward", strings.NewReader(body))
+		hook, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+p.addrs["webhook"].String()+"/hooks/ward", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
 		hail.SetHeaders(hook.Header, "msg_2", time.Now(), []byte(body), secret)
 		resp, err := http.DefaultClient.Do(hook)
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
 		return resp.StatusCode
 	}
 	// The secret is appID's: it passes no event of otherApp.

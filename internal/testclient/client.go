@@ -26,8 +26,9 @@ type Client struct {
 }
 
 // TCP connects to addr without authenticating.
-func TCP(addr string) (*Client, error) {
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+func TCP(ctx context.Context, addr string) (*Client, error) {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -35,22 +36,30 @@ func TCP(addr string) (*Client, error) {
 }
 
 // WS connects to url with the header, without sending an Auth frame. The
-// response is that of a refused upgrade.
-func WS(ctx context.Context, url string, header http.Header) (*Client, *http.Response, error) {
+// status is that of the server's response, 0 when there was none.
+func WS(ctx context.Context, url string, header http.Header) (*Client, int, error) {
 	return dial(ctx, ws.Dialer{Header: header}, url)
 }
 
 // WSS is WS for a wss URL, without verifying the server's certificate.
-func WSS(ctx context.Context, url string, header http.Header) (*Client, *http.Response, error) {
-	return dial(ctx, ws.Dialer{Header: header, TLSConfig: &tls.Config{InsecureSkipVerify: true}}, url)
+func WSS(ctx context.Context, url string, header http.Header) (*Client, int, error) {
+	// Tests dial servers with their own self-signed certificates.
+	insecure := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // see above
+	return dial(ctx, ws.Dialer{Header: header, TLSConfig: insecure}, url)
 }
 
-func dial(ctx context.Context, d ws.Dialer, url string) (*Client, *http.Response, error) {
+func dial(ctx context.Context, d ws.Dialer, url string) (*Client, int, error) {
 	c, resp, err := d.Dial(ctx, url)
-	if err != nil {
-		return nil, resp, err
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		// The dialer has read the body already: closing it cannot fail.
+		_ = resp.Body.Close()
 	}
-	return &Client{web: c}, resp, nil
+	if err != nil {
+		return nil, status, err
+	}
+	return &Client{web: c}, status, nil
 }
 
 // Send writes a frame.
@@ -159,6 +168,11 @@ func (c *Client) Close() error {
 	}
 	return c.tcp.Close()
 }
+
+// Discard closes the connection at the end of a test. It ignores the error:
+// by then the server may have closed the connection, which is often what the
+// test checked.
+func (c *Client) Discard() { _ = c.Close() }
 
 // ClosedReason returns the reason of a *Closed error.
 func ClosedReason(err error) (moor.Reason, bool) {

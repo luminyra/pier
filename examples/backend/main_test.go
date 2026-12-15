@@ -30,12 +30,15 @@ func TestQuickStart(t *testing.T) {
 	}
 	defer ns.Shutdown()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	listen := ln.Addr().String()
-	ln.Close()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	backend := make(chan error, 1)
@@ -61,26 +64,22 @@ func TestQuickStart(t *testing.T) {
 
 	var token string
 	for deadline := time.Now().Add(10 * time.Second); token == ""; time.Sleep(20 * time.Millisecond) {
-		resp, err := http.Get("http://" + listen + "/token?user=ada&device=cli&platform=macos")
-		if err == nil {
-			b, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				token = strings.TrimSpace(string(b))
-			}
+		code, body, err := get(t, "http://"+listen+"/token?user=ada&device=cli&platform=macos")
+		if err == nil && code == http.StatusOK {
+			token = strings.TrimSpace(body)
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no token: %v", err)
 		}
 	}
-	if resp, err := http.Get("http://" + listen + "/token"); err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("token without user: %v %v", resp, err)
+	if code, _, err := get(t, "http://"+listen+"/token"); err != nil || code != http.StatusBadRequest {
+		t.Fatalf("token without user: %d %v", code, err)
 	}
-	c, err := testclient.TCP(addrs["tcp"].String())
+	c, err := testclient.TCP(t.Context(), addrs["tcp"].String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer c.Discard()
 	if err := c.Auth(token); err != nil {
 		t.Fatal(err)
 	}
@@ -119,5 +118,26 @@ func TestQuickStart(t *testing.T) {
 	if err := <-backend; err != nil {
 		t.Fatal(err)
 	}
-	<-pier
+	if err := <-pier; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// get returns the status and body of a GET of url.
+func get(t *testing.T, url string) (int, string, error) {
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b), err
 }

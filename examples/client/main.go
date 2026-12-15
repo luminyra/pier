@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -26,26 +27,37 @@ func main() {
 	tokens := flag.String("token-url", "http://127.0.0.1:9000/token?user=ada&device=cli&platform=macos", "where to get a token")
 	text := flag.String("text", "hello", "the message to send")
 	flag.Parse()
-	if err := run(*addr, *tokens, *text); err != nil {
+	if err := run(context.Background(), *addr, *tokens, *text); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(addr, tokens, text string) error {
-	resp, err := http.Get(tokens)
+func run(ctx context.Context, addr, tokens, text string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tokens, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("token: %s %s %v", resp.Status, body, err)
+	if closeErr := resp.Body.Close(); err == nil {
+		err = closeErr
 	}
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("token: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("token: %s %s", resp.Status, body)
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	// The exchange is over, or failed already, by the time conn closes.
+	defer func() { _ = conn.Close() }()
 	r := bufio.NewReader(conn)
 	send := func(f moor.Frame) error {
 		_, err := conn.Write(moor.AppendFrame(nil, f))
