@@ -10,7 +10,7 @@ WORKSPACE := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))../go.work)
 export GOWORK ?= $(if $(wildcard $(WORKSPACE)),$(WORKSPACE),off)
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check tidy vet fix test cover check vuln build run image
+.PHONY: help fmt fmt-check tidy vet fix lint test cover check vuln build run image
 
 help: ## List targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -38,6 +38,9 @@ fix: ## Fail if go fix would change a file in any module (the CI gate)
 		dir=$$(dirname "$$mod"); out=$$(cd "$$dir" && $(GO) fix -diff ./...); \
 		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
 	done; exit $$status
+
+lint: ## Run golangci-lint with .golangci.yml in every module (not part of check)
+	$(call in_modules,golangci-lint run --config $(CURDIR)/.golangci.yml ./...)
 
 test: ## Run tests
 	$(call in_modules,$(GO) test -count=1 ./...)

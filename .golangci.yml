@@ -1,0 +1,36 @@
+# golangci-lint v2: make lint. Not part of make check, which CI runs
+# without golangci-lint installed.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errchkjson
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    gosec:
+      excludes:
+        - G101 # flags any field named like a credential, such as ResetPassword
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003"]
+  exclusions:
+    rules:
+      # Tests write fixtures and test credentials on purpose.
+      - path: _test\.go
+        linters: [gosec]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

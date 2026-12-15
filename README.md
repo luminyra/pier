@@ -427,6 +427,7 @@ pier needs Go 1.27 and builds against the other Luminyra modules through the wor
 
 ```sh
 make check   # Formatting, module, vet and go fix checks; race tests with at least 90% coverage
+make lint    # golangci-lint with .golangci.yml in both modules; needs golangci-lint v2, and is not part of check
 make run     # Run pier with examples/pier.yaml, or CONFIG=<file>
 make build   # bin/pier
 make image   # The pier:dev image, built from the workspace root
