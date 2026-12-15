@@ -38,7 +38,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if cfg.Listen.TCP != ":7000" || cfg.Listen.WS != ":7001" || cfg.NATS.RPCPrefix != "im.rpc" || cfg.NATS.PushPrefix != "im.push" ||
 		cfg.Routes.Bucket != "moor_routes" || cfg.Limits.Rate != 20 || cfg.Ward.Webhook.Path != "/hooks/ward" || cfg.Admin.Address != "127.0.0.1:9901" ||
-		cfg.Auth.QueryParameter != "access_token" || cfg.Connections.MaxFrameBytes != 65536 ||
+		cfg.Auth.QueryParameter != "-" || cfg.Connections.MaxFrameBytes != 65536 ||
 		cfg.Ward.Events.Stream != "WARD_EVENTS" || cfg.Ward.Events.SubjectPrefix != event.DefaultSubjectPrefix || cfg.Ward.Events.Group != "pier" || cfg.Ward.Events.Disabled {
 		t.Fatalf("defaults: %+v", cfg)
 	}

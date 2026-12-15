@@ -166,17 +166,18 @@ func checkOrigin(allowed []string) func(*http.Request) bool {
 }
 
 type statusBody struct {
-	Node        string   `json:"node"`
-	Version     string   `json:"version"`
-	Connections int      `json:"connections"`
-	Pending     int      `json:"pending"`
-	Services    []string `json:"services"`
+	IdentitySigning bool     `json:"identity_signing"`
+	Node            string   `json:"node"`
+	Version         string   `json:"version"`
+	Connections     int      `json:"connections"`
+	Pending         int      `json:"pending"`
+	Services        []string `json:"services"`
 }
 
-func status(node *moor.Server, nodeID, version string, live *conf.Live[config.Config]) http.HandlerFunc {
+func status(node *moor.Server, nodeID, version string, live *conf.Live[config.Config], signing func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		stats := node.Stats()
-		body := statusBody{Node: nodeID, Version: version, Connections: stats.Connections, Pending: stats.Pending, Services: []string{}}
+		body := statusBody{IdentitySigning: signing(), Node: nodeID, Version: version, Connections: stats.Connections, Pending: stats.Pending, Services: []string{}}
 		for _, s := range live.Get().Services {
 			body.Services = append(body.Services, fmt.Sprintf("%d %s %s", s.ID, s.Name, s.SubjectOf()))
 		}

@@ -236,7 +236,7 @@ func newService(c *ioc.Container) (*Service, error) {
 	servers := map[string]func() net.Addr{"tcp": server.TCPAddr, "ws": server.WSAddr}
 	if !cfg.Admin.Disabled {
 		admin := srv.HTTP(cfg.Admin.Address, &http.Server{
-			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, status(server, node, w.options.Version, live)),
+			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, status(server, node, w.options.Version, live, gw.IdentitySigning)),
 			ReadHeaderTimeout: readHeaderTimeout,
 			IdleTimeout:       idleTimeout,
 		})

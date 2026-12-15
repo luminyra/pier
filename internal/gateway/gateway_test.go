@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -468,4 +469,17 @@ func writeFile(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestWarnWhenUnsigned(t *testing.T) {
+	var buf bytes.Buffer
+	g := New(Options{Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	for range 2 {
+		if err := g.Apply(&config.Config{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Count(buf.String(), "identity signing disabled") != 2 {
+		t.Fatal(buf.String())
+	}
 }

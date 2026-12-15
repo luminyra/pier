@@ -100,9 +100,15 @@ func (g *Gateway) Apply(cfg *config.Config) error {
 			t.limiter, t.limits = limiter, l
 		}
 	}
+	if t.signer == nil {
+		g.o.Logger.Warn("pier: identity signing disabled")
+	}
 	g.table.Store(t)
 	return nil
 }
+
+// IdentitySigning reports the active signing state after a successful Apply.
+func (g *Gateway) IdentitySigning() bool { return g.table.Load().signer != nil }
 
 // Handle is moor's Handler. Frames of one connection arrive one at a time,
 // so forwarding them in turn keeps each client's order.

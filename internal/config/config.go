@@ -72,7 +72,7 @@ type Auth struct {
 	// QueryParameter names the URL query parameter that may carry the token
 	// of a WebSocket upgrade, for browsers, which cannot set headers.
 	// "-" turns it off.
-	QueryParameter string `yaml:"query_parameter" env:"QUERY_PARAMETER" default:"access_token" reload:"restart"`
+	QueryParameter string `yaml:"query_parameter" env:"QUERY_PARAMETER" default:"-" reload:"restart"`
 	// Identity signs the Identity-* headers of forwarded requests.
 	Identity Identity `yaml:"identity" env:"IDENTITY"`
 }

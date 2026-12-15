@@ -78,7 +78,7 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `auth.jwks_url` | `<issuer>/.well-known/jwks.json` | Where to fetch ward's keys instead, such as ward's address inside the cluster. |
 | `auth.jwks.ttl`, `min_refresh`, `max_stale`, `allow_http` | `1h`, `1m`, `1h`, false | Key caching ([seal](https://github.com/luminyra/seal)); `allow_http` permits a plain `http` URL outside loopback. |
 | `auth.leeway` | `30s` | Allowed clock skew. |
-| `auth.query_parameter` | `access_token` | Query parameter that may carry a browser's token; `"-"` turns it off. |
+| `auth.query_parameter` | `"-"` | Query parameter that may carry a browser's token; `"-"` turns it off. |
 | `auth.identity.secret`, `secret_file` | none | Signs the `Identity-*` headers of forwarded requests: base64 of at least 32 bytes, such as `openssl rand -base64 48`, the value backends list in the ward SDK's `gateway_secrets` and the one quay (v0.4.0 and later) takes in its own `auth.identity.secret`, so one secret serves both gateways. The file is read again on every reload. Without one the headers go unsigned. |
 | `nats.url` | `nats://127.0.0.1:4222` | NATS servers, comma-separated. |
 | `nats.creds_file` | none | NATS credentials file. |
@@ -186,7 +186,7 @@ Integers are big-endian. Kinds: 1 Auth, 2 AuthOK, 3 Ping, 4 Pong, 5 Request, 6 R
 The client signs in to ward first and gets an access token and a refresh token. Native apps should tell ward their `deviceId` and `platform` at sign-in, so that the token carries them; pier keys the connection by that device, and a second connection of the same device to the same app replaces the first (Close reason 3, `replaced`). A token without a device, as browsers have, uses its session as the device.
 
 - Over **TCP**, the first frame is Auth, with the access token as its payload.
-- Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or, from a browser, in the `access_token` query parameter (`auth.query_parameter`), or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
+- Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or explicitly enable a query parameter with `auth.query_parameter: access_token`, or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
 
 pier answers with AuthOK, whose payload holds the idle timeout in milliseconds, the server time and the session ID (ward's `sid`), or with Close reason 1, `unauthorized`. Send nothing else before AuthOK.
 
@@ -396,6 +396,8 @@ and put each app's secret in `ward.webhook.app_secrets` under its ID, or the sec
 **Nodes.** Run several pier nodes behind an L4 load balancer, each with a unique `node`; on Kubernetes, `POD_NAME` from the downward API gives a StatefulSet's or Deployment's pod name. Clients reconnect to any node. Routes live in the JetStream bucket with a lease, so a node that dies leaves routes that lapse within `routes.ttl`.
 
 **Drain.** On `SIGTERM` pier withdraws readiness, refuses new connections with reason 6, `reconnect`, and asks its clients to reconnect, at `drain.rate` connections per second or spread over 80% of the time left in `lifecycle.shutdown_timeout`, with `drain.hint` as the text. Set `shutdown_timeout`, and the platform's grace period, long enough to move every client without a thundering herd: at 1,000 connections per second, 100,000 connections take 100 seconds. Each connection removes its route as it ends.
+
+Unsigned identity forwarding emits a warning on startup and each configuration reload. The admin status response reports the active `identity_signing` flag.
 
 **Readiness.** `GET /readyz` on the admin address is 200 while the node takes connections and NATS is connected; `/livez` stays 200 while draining. `GET /status`, from loopback unless `admin.allow_remote`, shows the node, its connections and services.
 

@@ -98,7 +98,7 @@ func TestTLSAndOrigins(t *testing.T) {
 node: node-tls
 listen: {tcp: 127.0.0.1:0, ws: 127.0.0.1:0, allowed_origins: ["*"]}
 tls: {cert_file: %s, key_file: %s}
-auth: {issuer: %s, apps: [%s], jwks_url: %q, query_parameter: "-"}
+auth: {issuer: %s, apps: [%s], jwks_url: %q}
 nats: {url: %q}
 admin: {address: 127.0.0.1:0, allow_remote: true}
 `, cert, key, issuer, appID, w.url, natsURL))
@@ -136,7 +136,7 @@ admin: {address: 127.0.0.1:0, allow_remote: true}
 	}
 
 	code, body := get(t, "http://"+p.addrs["admin"].String()+"/status")
-	if code != http.StatusOK || !strings.Contains(body, "node-tls") {
+	if code != http.StatusOK || !strings.Contains(body, "node-tls") || !strings.Contains(body, `"identity_signing":false`) {
 		t.Fatalf("status %d %s", code, body)
 	}
 }
