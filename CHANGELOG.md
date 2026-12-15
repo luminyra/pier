@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-15
+
+### Fixed
+
+- Applying a configuration refuses a service ID outside 1 to 65535 instead of truncating it to 16 bits, where it would have named another service. Validation already refused such IDs, so a loaded configuration is unaffected.
+
+### Changed
+
+- The examples pass a context to their HTTP requests and dials and check write and close errors. `make lint` runs golangci-lint with the new `.golangci.yml` in both modules; it is not part of `make check`.
+
+### Dependencies
+
+- Requires pier `api` v0.1.1.
+
 ## [api 0.1.1] - 2026-12-15
 
 ### Changed

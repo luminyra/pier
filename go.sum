@@ -63,8 +63,8 @@ github.com/luminyra/obs/otelmoor v0.1.0 h1:V7N8y+q/Li7/nVPFtgtg0rMYORJjr8UFGNiLH
 github.com/luminyra/obs/otelmoor v0.1.0/go.mod h1:SHBMAA9wq2+RhDrxiFpt98HZQv9m0kyQONSQZgJkM0I=
 github.com/luminyra/obs/telemetry v0.6.0 h1:lsDi+3GFtoZKvUMM+CwDzJfnB0Tff20Z6lPEg99QFJ4=
 github.com/luminyra/obs/telemetry v0.6.0/go.mod h1:KE1TUKmEJjN6c8UIYHk7ibF1MzfR4S+1K/xklWDKrXs=
-github.com/luminyra/pier/api v0.1.0 h1:TON9t+BKmsm+9/he2mdXpzghGQK1BFjH0T+hiW261d4=
-github.com/luminyra/pier/api v0.1.0/go.mod h1:aSo4XGPh1iaWs+31cwSySWfStKxdUkEKv0p2mRzubj0=
+github.com/luminyra/pier/api v0.1.1 h1:ZRLdbkzTXEOCsPXgEmdkMNQkATWBEgs6WD0m3PUZyR8=
+github.com/luminyra/pier/api v0.1.1/go.mod h1:aSo4XGPh1iaWs+31cwSySWfStKxdUkEKv0p2mRzubj0=
 github.com/luminyra/resil v0.6.0 h1:Ft5z/olVTCO6gjsRYt/topCuttBpmC6HWvrNeWhD+zQ=
 github.com/luminyra/resil v0.6.0/go.mod h1:rMt8WgKQykAz1T4xyGeTbFlvufuBIb7Cyb4W65oVfX0=
 github.com/luminyra/rx v0.3.0 h1:QQ2n69HeTZmWEMPI/N27RhH5SY3LdaCMW4sCdWqloZs=

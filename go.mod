@@ -17,7 +17,7 @@ require (
 	github.com/luminyra/obs/oteldove v0.2.0
 	github.com/luminyra/obs/otelmoor v0.1.0
 	github.com/luminyra/obs/telemetry v0.6.0
-	github.com/luminyra/pier/api v0.1.0
+	github.com/luminyra/pier/api v0.1.1
 	github.com/luminyra/resil v0.6.0
 	github.com/luminyra/seal v0.4.0
 	github.com/luminyra/sl v0.5.0
