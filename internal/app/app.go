@@ -23,6 +23,7 @@ import (
 
 	"github.com/luminyra/conf"
 	"github.com/luminyra/conf/consul"
+	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/moor"
 	"github.com/luminyra/obs/telemetry"
@@ -104,29 +105,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 // connect opens the NATS connection, which reconnects for as long as pier
 // runs.
 func connect(c config.NATS, node string, logger *slog.Logger) (*natsgo.Conn, error) {
-	opts := []natsgo.Option{
-		natsgo.Name("pier " + node),
-		natsgo.MaxReconnects(-1),
-		natsgo.DisconnectErrHandler(func(_ *natsgo.Conn, err error) {
-			if err != nil {
-				logger.Warn("disconnected from NATS", slog.Any("error", err))
-			}
-		}),
-		natsgo.ReconnectHandler(func(nc *natsgo.Conn) {
-			logger.Info("reconnected to NATS", slog.String("server", nc.ConnectedUrlRedacted()))
-		}),
-		natsgo.ErrorHandler(func(_ *natsgo.Conn, sub *natsgo.Subscription, err error) {
-			attrs := []any{slog.Any("error", err)}
-			if sub != nil {
-				attrs = append(attrs, slog.String("subject", sub.Subject))
-			}
-			logger.Warn("NATS error", attrs...)
-		}),
-	}
-	if c.CredsFile != "" {
-		opts = append(opts, natsgo.UserCredentials(c.CredsFile))
-	}
-	return natsgo.Connect(c.URL, opts...)
+	return dovenats.Connect(dovenats.Connection{URL: c.URL, CredsFile: c.CredsFile}, dovenats.ConnectOptions{Name: "pier " + node, Logger: logger})
 }
 
 // routerKicker kicks through the node's router, which exists once the node
