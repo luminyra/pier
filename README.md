@@ -4,7 +4,7 @@
 
 pier is the long-connection gateway of an instant messaging platform. Android, iOS, macOS, Windows and web clients stay connected to a pier node for hours; pier checks who they are, keeps the connection alive, hands each request to the backend service that owns it over NATS, and lets any backend push frames to any device. It never looks inside a request or a push, so backends change their messages without redeploying pier.
 
-- **Thin by design.** The high 16 bits of a command name a service, configured in one YAML file; pier forwards the payload untouched to `<rpc_prefix>.<subject>` with NATS request and reply, and returns the answer. Frames of one connection are forwarded one at a time, so a user's messages reach the backend in the order they were sent.
+- **Thin by design.** The high 16 bits of a command name a service, configured in one TOML file; pier forwards the payload untouched to `<rpc_prefix>.<subject>` with NATS request and reply, and returns the answer. Frames of one connection are forwarded one at a time, so a user's messages reach the backend in the order they were sent.
 - **ward's tokens.** Connections authenticate with [ward](https://github.com/luminyra/ward) access tokens, checked with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk) against its keys, and refresh them in band. ward's events, from NATS or by webhook, close the connections of ended sessions and of deleted or disabled users at once.
 - **One identity for backends.** pier forwards the caller in the signed `Identity-*` headers of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), the same headers [quay](https://github.com/luminyra/quay) signs over HTTP, so a backend reads who is calling one way on both paths.
 - **Push from anywhere.** A backend delivers to a user's devices with a `moor.Router` on the same NATS cluster, whichever node holds them, and sees which devices are online and which apps are in the background.
@@ -48,21 +48,21 @@ push 0x18001: ada: hello
 response: sent
 ```
 
-The backend answered the request (command `0x00010001`, service 1, method 1) with `sent` and pushed `ada: hello` to every device of `ada` in the app `demo`, the target `demo:ada`, through a `moor.Router`; the push may arrive before or after the response. Without Docker, run `nats-server -js` and `make run`, which uses [examples/pier.yaml](examples/pier.yaml), instead of the compose file. `curl localhost:9901/metrics` shows pier's metrics.
+The backend answered the request (command `0x00010001`, service 1, method 1) with `sent` and pushed `ada: hello` to every device of `ada` in the app `demo`, the target `demo:ada`, through a `moor.Router`; the push may arrive before or after the response. Without Docker, run `nats-server -js` and `make run`, which uses [examples/pier.toml](examples/pier.toml), instead of the compose file. `curl localhost:9901/metrics` shows pier's metrics.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `pier -config pier.yaml` | serves |
-| `pier check -config pier.yaml` | validates the configuration without serving or contacting anything; exit status 2 on error |
+| `pier -config pier.toml` | serves |
+| `pier check -config pier.toml` | validates the configuration without serving or contacting anything; exit status 2 on error |
 | `pier version` | prints the version |
 
 ## Configuration
 
-Durations are written like `500ms`, `5s` or `2m`. Decoding is strict: an unknown key, or a key without a value, is an error, and every problem is reported at once with its field, such as `services[1].subject`.
+Durations are written like `500ms`, `5s` or `2m`. Decoding is strict: an unknown key is an error, and every problem is reported at once with its field, such as `services[1].subject`.
 
-`PIER_CONFIG` names the file when `-config` does not, and `${NAME}` in the file is replaced from the environment, which keeps secrets out of it. Most settings can be overridden by `PIER_` variables, such as `PIER_NATS_URL`, `PIER_NODE` or `PIER_AUTH_IDENTITY_SECRET`; `pier -h` lists them. With `PIER_CONSUL_KEY` set, pier reads the YAML document from that Consul key first (`PIER_CONSUL_ADDR`, `PIER_CONSUL_TOKEN`), and the file and the environment override it.
+`PIER_CONFIG` names the file when `-config` does not, and `${NAME}` in the file is replaced from the environment, which keeps secrets out of it. Most settings can be overridden by `PIER_` variables, such as `PIER_NATS_URL`, `PIER_NODE` or `PIER_AUTH_IDENTITY_SECRET`; `pier -h` lists them. With `PIER_CONSUL_KEY` set, pier reads the TOML document from that Consul key first (`PIER_CONSUL_ADDR`, `PIER_CONSUL_TOKEN`), and the file and the environment override it.
 
 pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services`, `limits`, `auth.identity` (its file is read again) and `ward.webhook.secrets` and `app_secrets` apply at once; a change to anything else is logged and waits for the next start. An invalid configuration is logged and the previous one stays.
 
@@ -87,8 +87,8 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `routes.bucket` | `moor_routes` | JetStream key-value bucket of the routes; created if missing. Needs NATS 2.11 or later. |
 | `routes.replicas` | 1 | Replicas of the bucket. |
 | `routes.ttl` | `2m` | Lease of a route; refreshed every third. |
-| `services` | none | `[{id, name, subject, timeout}]`: `id` is 1 to 65535, the high 16 bits of the commands; `name` labels metrics; `subject` defaults to `name`; `timeout` defaults to `5s` and is at most `connections.handler_timeout`. |
-| `limits.rate`, `limits.burst` | 20, 40 | Requests per second per session, and the burst after a quiet period. `rate: 0` turns the limit off. |
+| `services` | none | `[[services]]` tables of `id`, `name`, `subject` and `timeout`: `id` is 1 to 65535, the high 16 bits of the commands; `name` labels metrics; `subject` defaults to `name`; `timeout` defaults to `5s` and is at most `connections.handler_timeout`. |
+| `limits.rate`, `limits.burst` | 20, 40 | Requests per second per session, and the burst after a quiet period. `rate = 0` turns the limit off. |
 | `limits.max_sessions` | 1000000 | Sessions whose buckets a node remembers; the least recently used are forgotten. |
 | `connections.idle_timeout` | `90s` | Closes a connection that sends nothing for this long. |
 | `connections.auth_timeout` | `10s` | Time for the TLS handshake and the Auth frame. |
@@ -106,54 +106,75 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `ward.webhook.address` | none | Listener for ward's webhooks, such as `:8080`, for a ward that does not publish to NATS. Empty turns webhooks off. Must differ from `admin.address`. |
 | `ward.webhook.path` | `/hooks/ward` | Path ward posts to. |
 | `ward.webhook.secrets` | none | Secrets (`whsec_…`) of webhooks that take the events of every app; list the new one too while rotating. |
-| `ward.webhook.app_secrets` | none | Secrets of each app's own webhooks, by app ID: `{<app>: [whsec_…]}`. A secret of one app passes no event of another. |
+| `ward.webhook.app_secrets` | none | Secrets of each app's own webhooks, by app ID: `{ "<app>" = ["whsec_…"] }`. A secret of one app passes no event of another. |
 | `admin.address` | `127.0.0.1:9901` | Probes, metrics and status. |
 | `admin.allow_remote` | false | Serves `/status` to peers that are not on the loopback interface; probes and metrics are always served. |
 | `admin.disabled` | false | Turns the admin listener off. |
 | `log.level`, `log.format` | `info`, `json` | `debug` logs every connection and failed request. |
 | `telemetry` | none | `otlp_endpoint`, `otlp_insecure`, `otlp_logs`, `trace_sample_ratio`, `metric_interval`, `prometheus`; see [obs](https://github.com/luminyra/obs). |
-| `lifecycle` | `shutdown_timeout: 30s` | `start_timeout`, `drain_delay`, `shutdown_timeout`, …; see [srv](https://github.com/luminyra/srv). |
+| `lifecycle` | `shutdown_timeout = "30s"` | `start_timeout`, `drain_delay`, `shutdown_timeout`, …; see [srv](https://github.com/luminyra/srv). |
 
 A complete file:
 
-```yaml
-listen:
-  tcp: :7000
-  ws: :7001
-  allowed_origins: [https://chat.example.com]
-tls:
-  cert_file: /etc/pier/tls.crt
-  key_file: /etc/pier/tls.key
-auth:
-  issuer: https://auth.example.com
-  apps: [01J9ZQ4M3V6B7N8P9R0S1T2U3W]
-  jwks_url: http://ward.auth.svc:8080/.well-known/jwks.json # inside the cluster
-  jwks: {allow_http: true}
-  identity:
-    secret_file: /etc/pier/identity # shared with the backends
-nats:
-  url: nats://nats-0.nats:4222,nats://nats-1.nats:4222,nats://nats-2.nats:4222
-  creds_file: /etc/pier/nats.creds
-routes:
-  replicas: 3
-services:
-  - {id: 1, name: chat, timeout: 5s}
-  - {id: 2, name: contacts, subject: contacts.v1, timeout: 3s}
-  - {id: 3, name: calls, timeout: 2s}
-limits:
-  rate: 20
-  burst: 40
+```toml
+[listen]
+tcp = ":7000"
+ws = ":7001"
+allowed_origins = ["https://chat.example.com"]
+
+[tls]
+cert_file = "/etc/pier/tls.crt"
+key_file = "/etc/pier/tls.key"
+
+[auth]
+issuer = "https://auth.example.com"
+apps = ["01J9ZQ4M3V6B7N8P9R0S1T2U3W"]
+jwks_url = "http://ward.auth.svc:8080/.well-known/jwks.json"  # inside the cluster
+jwks = { allow_http = true }
+
+[auth.identity]
+secret_file = "/etc/pier/identity"  # shared with the backends
+
+[nats]
+url = "nats://nats-0.nats:4222,nats://nats-1.nats:4222,nats://nats-2.nats:4222"
+creds_file = "/etc/pier/nats.creds"
+
+[routes]
+replicas = 3
+
+[limits]
+rate = 20
+burst = 40
+
 # ward publishes its events to this NATS cluster (ward's nats.url); pier
 # consumes them from the WARD_EVENTS stream.
-ward:
-  events:
-    group: pier
-admin:
-  address: :9901
-lifecycle:
-  shutdown_timeout: 2m
-drain:
-  hint: reconnect
+[ward.events]
+group = "pier"
+
+[admin]
+address = ":9901"
+
+[lifecycle]
+shutdown_timeout = "2m"
+
+[drain]
+hint = "reconnect"
+
+[[services]]
+id = 1
+name = "chat"
+timeout = "5s"
+
+[[services]]
+id = 2
+name = "contacts"
+subject = "contacts.v1"
+timeout = "3s"
+
+[[services]]
+id = 3
+name = "calls"
+timeout = "2s"
 ```
 
 ## Client protocol
@@ -186,8 +207,8 @@ Integers are big-endian. Kinds: 1 Auth, 2 AuthOK, 3 Ping, 4 Pong, 5 Request, 6 R
 The client signs in to ward first and gets an access token and a refresh token. Native apps should tell ward their `deviceId` and `platform` at sign-in, so that the token carries them; pier keys the connection by that device, and a second connection of the same device to the same app replaces the first (Close reason 3, `replaced`). A token without a device, as browsers have, uses its session as the device.
 
 - Over **TCP**, the first frame is Auth, with the access token as its payload.
-- **Upgrade browser clients before deployment.** The default for `auth.query_parameter` is now `-`. Move clients to Auth frames or set `auth.query_parameter: access_token` explicitly for compatibility. Query credentials can appear in access logs.
-- Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or explicitly enable a query parameter with `auth.query_parameter: access_token`, or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
+- **Upgrade browser clients before deployment.** The default for `auth.query_parameter` is now `-`. Move clients to Auth frames or set `auth.query_parameter = "access_token"` explicitly for compatibility. Query credentials can appear in access logs.
+- Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or explicitly enable a query parameter with `auth.query_parameter = "access_token"`, or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
 
 pier answers with AuthOK, whose payload holds the idle timeout in milliseconds, the server time and the session ID (ward's `sid`), or with Close reason 1, `unauthorized`. Send nothing else before AuthOK.
 
@@ -431,7 +452,7 @@ pier needs Go 1.27 and builds against the other Luminyra modules through the wor
 ```sh
 make check   # Formatting, module, vet and go fix checks; race tests with at least 90% coverage
 make lint    # golangci-lint with .golangci.yml in both modules; needs golangci-lint v2, and is not part of check
-make run     # Run pier with examples/pier.yaml, or CONFIG=<file>
+make run     # Run pier with examples/pier.toml, or CONFIG=<file>
 make build   # bin/pier
 make image   # The pier:dev image, built from the workspace root
 make help    # Every target

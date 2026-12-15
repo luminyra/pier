@@ -24,4 +24,4 @@ COPY --from=build /out/pier /pier
 USER 65532:65532
 EXPOSE 7000/tcp 7001/tcp 8080/tcp 9901/tcp
 ENTRYPOINT ["/pier"]
-CMD ["-config", "/etc/pier/pier.yaml"]
+CMD ["-config", "/etc/pier/pier.toml"]

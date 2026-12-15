@@ -24,7 +24,7 @@ import (
 
 func run(t *testing.T, config string, env map[string]string) error {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pier.yaml")
+	path := filepath.Join(t.TempDir(), "pier.toml")
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -37,17 +37,17 @@ func run(t *testing.T, config string, env map[string]string) error {
 
 func TestRunFailures(t *testing.T) {
 	w := startWard(t)
-	base := fmt.Sprintf("auth: {issuer: %s, apps: [%s], jwks_url: %q}\nadmin: {disabled: true}\nlisten: {tcp: 127.0.0.1:0, ws: ''}\n", issuer, appID, w.url)
+	base := fmt.Sprintf("auth = { issuer = \"%s\", apps = [\"%s\"], jwks_url = %q }\nadmin = { disabled = true }\nlisten = { tcp = \"127.0.0.1:0\", ws = \"\" }\n", issuer, appID, w.url)
 	for name, tc := range map[string]struct {
 		config string
 		want   string
 	}{
-		"invalid":   {"listen: {tcp: nope}\n" + strings.Replace(base, "listen: {tcp: 127.0.0.1:0, ws: ''}\n", "", 1), "listen.tcp"},
-		"no nats":   {base + "nats: {url: 'nats://127.0.0.1:1'}\n", "nats:"},
-		"bad creds": {base + "nats: {url: 'nats://127.0.0.1:1', creds_file: /nonexistent}\n", "nats:"},
-		"tls":       {base + "tls: {cert_file: /nonexistent.pem, key_file: /nonexistent.key}\n", "tls"},
+		"invalid":   {"listen = { tcp = \"nope\" }\n" + strings.Replace(base, "listen = { tcp = \"127.0.0.1:0\", ws = \"\" }\n", "", 1), "listen.tcp"},
+		"no nats":   {base + "nats = { url = \"nats://127.0.0.1:1\" }\n", "nats:"},
+		"bad creds": {base + "nats = { url = \"nats://127.0.0.1:1\", creds_file = \"/nonexistent\" }\n", "nats:"},
+		"tls":       {base + "tls = { cert_file = \"/nonexistent.pem\", key_file = \"/nonexistent.key\" }\n", "tls"},
 		"jwks":      {strings.Replace(base, w.url, "http://ward.example.com/jwks", 1), "auth"},
-		"telemetry": {base + "telemetry: {trace_sample_ratio: 2}\n", "trace_sample_ratio"},
+		"telemetry": {base + "telemetry = { trace_sample_ratio = 2 }\n", "trace_sample_ratio"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := run(t, tc.config, nil)
@@ -66,7 +66,7 @@ func TestProgram(t *testing.T) {
 	if program.Name != "pier" || triggers != nil {
 		t.Fatal("default program")
 	}
-	env := map[string]string{"PIER_CONSUL_KEY": "pier/config.yaml", "PIER_CONSUL_ADDR": "127.0.0.1:8500"}
+	env := map[string]string{"PIER_CONSUL_KEY": "pier/config.toml", "PIER_CONSUL_ADDR": "127.0.0.1:8500"}
 	program, triggers = app.Program(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	if len(program.Sources) != 1 || len(triggers) != 1 {
 		t.Fatal("consul program")
@@ -95,12 +95,12 @@ func TestTLSAndOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := startPier(t, fmt.Sprintf(`
-node: node-tls
-listen: {tcp: 127.0.0.1:0, ws: 127.0.0.1:0, allowed_origins: ["*"]}
-tls: {cert_file: %s, key_file: %s}
-auth: {issuer: %s, apps: [%s], jwks_url: %q}
-nats: {url: %q}
-admin: {address: 127.0.0.1:0, allow_remote: true}
+node = "node-tls"
+listen = { tcp = "127.0.0.1:0", ws = "127.0.0.1:0", allowed_origins = ["*"] }
+tls = { cert_file = "%s", key_file = "%s" }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { address = "127.0.0.1:0", allow_remote = true }
 `, cert, key, issuer, appID, w.url, natsURL))
 	token := w.token("ada", "sid-1", "dev-1", "macos", time.Hour)
 
@@ -145,10 +145,10 @@ func TestStatusLoopbackOnly(t *testing.T) {
 	natsURL := startNATS(t)
 	w := startWard(t)
 	p := startPier(t, fmt.Sprintf(`
-listen: {tcp: 127.0.0.1:0, ws: ''}
-auth: {issuer: %s, apps: [%s], jwks_url: %q}
-nats: {url: %q}
-admin: {address: 127.0.0.1:0}
+listen = { tcp = "127.0.0.1:0", ws = "" }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { address = "127.0.0.1:0" }
 `, issuer, appID, w.url, natsURL))
 	admin := p.addrs["admin"].String()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+admin+"/status", nil)
@@ -178,10 +178,10 @@ func TestReload(t *testing.T) {
 	natsURL := startNATS(t)
 	w := startWard(t)
 	config := fmt.Sprintf(`
-listen: {tcp: 127.0.0.1:0, ws: ''}
-auth: {issuer: %s, apps: [%s], jwks_url: %q}
-nats: {url: %q}
-admin: {address: 127.0.0.1:0}
+listen = { tcp = "127.0.0.1:0", ws = "" }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { address = "127.0.0.1:0" }
 `, issuer, appID, w.url, natsURL)
 	p := startPier(t, config)
 	status := "http://" + p.addrs["admin"].String() + "/status"
@@ -199,13 +199,13 @@ admin: {address: 127.0.0.1:0}
 			}
 		}
 	}
-	write(config + "services: [{id: 7, name: rooms}]\nlimits: {rate: 5, burst: 5}\n")
+	write(config + "services = [{ id = 7, name = \"rooms\" }]\nlimits = { rate = 5, burst = 5 }\n")
 	waitFor(func() bool { _, body := get(t, status); return strings.Contains(body, "7 rooms rooms") })
 
-	write(config + "services: [{id: 0, name: bad}]\n")
+	write(config + "services = [{ id = 0, name = \"bad\" }]\n")
 	waitFor(func() bool { return strings.Contains(p.log.String(), "configuration not reloaded") })
 
-	write(strings.Replace(config, "admin: {address: 127.0.0.1:0}", "admin: {address: 127.0.0.1:0}\nnode: other", 1))
+	write(strings.Replace(config, "admin = { address = \"127.0.0.1:0\" }", "admin = { address = \"127.0.0.1:0\" }\nnode = \"other\"", 1))
 	waitFor(func() bool { return strings.Contains(p.log.String(), "needs a restart") })
 	if _, body := get(t, status); strings.Contains(body, "rooms") {
 		t.Fatalf("services kept after reload: %s", body)
@@ -218,11 +218,11 @@ func TestEventsWaitForStream(t *testing.T) {
 	natsURL := startNATS(t)
 	w := startWard(t)
 	p := startPier(t, fmt.Sprintf(`
-listen: {tcp: 127.0.0.1:0, ws: ''}
-auth: {issuer: %s, apps: [%s], jwks_url: %q}
-nats: {url: %q}
-admin: {disabled: true}
-ward: {events: {group: pier-test}}
+listen = { tcp = "127.0.0.1:0", ws = "" }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { disabled = true }
+ward = { events = { group = "pier-test" } }
 `, issuer, appID, w.url, natsURL))
 	waitLog(t, p.log, "trying again")
 	publish := wardStream(t, natsURL)

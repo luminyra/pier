@@ -1,0 +1,42 @@
+# pier in front of the example backend (go run ./examples/backend), which
+# also stands in for ward. Every key is described in the README's
+# configuration reference.
+node = "pier-0"
+
+[listen]
+tcp = "127.0.0.1:7000"
+ws = "127.0.0.1:7001"
+
+[auth]
+issuer = "https://ward.example"
+apps = ["demo"]
+# The example backend serves the keys; ward serves them at
+# <issuer>/.well-known/jwks.json, which needs no jwks_url.
+jwks_url = "http://127.0.0.1:9000/.well-known/jwks.json"
+
+[auth.jwks]
+allow_http = true  # the example backend serves plain HTTP
+
+[nats]
+url = "nats://127.0.0.1:4222"
+
+[[services]]
+id = 1
+name = "chat"
+subject = "chat"
+timeout = "5s"
+
+# No ward publishes events here.
+[ward.events]
+disabled = true
+
+[limits]
+rate = 20
+burst = 40
+
+[admin]
+address = "127.0.0.1:9901"
+
+[log]
+level = "debug"
+format = "text"

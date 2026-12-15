@@ -14,14 +14,12 @@ import (
 )
 
 const minimal = `
-auth:
-  issuer: https://ward.example.com
-  apps: [app-1]
+auth = { issuer = "https://ward.example.com", apps = ["app-1"] }
 `
 
 func load(t *testing.T, doc string, env map[string]string) (config.Config, error) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pier.yaml")
+	path := filepath.Join(t.TempDir(), "pier.toml")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +59,7 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestDecodeStrict(t *testing.T) {
-	for _, doc := range []string{"", "nope: 1\n" + minimal, minimal + "services:\n", "auth: [\n"} {
+	for _, doc := range []string{"", "nope = 1\n" + minimal, minimal + "services =\n", "auth = \"[\"\n"} {
 		if _, err := load(t, doc, nil); err == nil {
 			t.Errorf("accepted %q", doc)
 		}
@@ -70,43 +68,16 @@ func TestDecodeStrict(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	bad := minimal + `
-node: a.b
-listen:
-  tcp: nope
-  ws: ""
-  allowed_origins: ["*", "https://app.example.com", "app.example.com"]
-tls:
-  reload_interval: 1s
-nats:
-  rpc_prefix: im.*
-  push_prefix: im.*
-routes:
-  bucket: a.b
-  replicas: 9
-  ttl: -1s
-connections:
-  idle_timeout: -1s
-  max_frame_bytes: -1
-  queue_size: -1
-  max_concurrency: -1
-  handler_timeout: 2s
-drain:
-  rate: -1
-services:
-  - {id: 0, name: chat}
-  - {id: 1, name: chat, subject: "a b", timeout: 3s}
-  - {id: 1, name: ""}
-limits:
-  rate: 1
-  burst: -1
-  max_sessions: 0
-ward:
-  events: {stream: "a.b", subject_prefix: "ward.>", group: "x y"}
-  webhook:
-    address: 127.0.0.1:9901
-    path: hooks
-    secrets: ["whsec_not base64!"]
-    app_secrets: {app-9: []}
+node = "a.b"
+listen = { tcp = "nope", ws = "", allowed_origins = ["*", "https://app.example.com", "app.example.com"] }
+tls = { reload_interval = "1s" }
+nats = { rpc_prefix = "im.*", push_prefix = "im.*" }
+routes = { bucket = "a.b", replicas = 9, ttl = "-1s" }
+connections = { idle_timeout = "-1s", max_frame_bytes = -1, queue_size = -1, max_concurrency = -1, handler_timeout = "2s" }
+drain = { rate = -1 }
+services = [{ id = 0, name = "chat" }, { id = 1, name = "chat", subject = "a b", timeout = "3s" }, { id = 1, name = "" }]
+limits = { rate = 1, burst = -1, max_sessions = 0 }
+ward = { events = { stream = "a.b", subject_prefix = "ward.>", group = "x y" }, webhook = { address = "127.0.0.1:9901", path = "hooks", secrets = ["whsec_not base64!"], app_secrets = { app-9 = [] } } }
 `
 	_, err := load(t, bad, nil)
 	if err == nil {
@@ -123,41 +94,34 @@ ward:
 	}
 
 	for _, doc := range []string{
-		"auth: {issuer: 'x', apps: ['', 'a:b'], jwks_url: 'x', leeway: -1s, query_parameter: '', identity: {secret: s, secret_file: f}}\nlisten: {tcp: '', ws: ''}\nnats: {url: ''}\nadmin: {address: nope}\nlimits: {rate: -1}\nward: {webhook: {address: ':1'}}",
-		"auth: {issuer: 'https://i', apps: [a], jwks_url: 'http://ward:8080/keys', identity: {secret: c2hvcnQ=}}\nward: {webhook: {secrets: [x]}}",
+		"auth = { issuer = \"x\", apps = [\"\", \"a:b\"], jwks_url = \"x\", leeway = \"-1s\", query_parameter = \"\", identity = { secret = \"s\", secret_file = \"f\" } }\nlisten = { tcp = \"\", ws = \"\" }\nnats = { url = \"\" }\nadmin = { address = \"nope\" }\nlimits = { rate = -1 }\nward = { webhook = { address = \":1\" } }",
+		"auth = { issuer = \"https://i\", apps = [\"a\"], jwks_url = \"http://ward:8080/keys\", identity = { secret = \"c2hvcnQ=\" } }\nward = { webhook = { secrets = [\"x\"] } }",
 	} {
 		_, err := load(t, doc, nil)
 		if err == nil {
 			t.Errorf("accepted %s", doc)
 		}
 	}
-	_, err = load(t, "auth: {issuer: 'x', apps: ['', 'a:b'], jwks_url: 'x', leeway: -1s, query_parameter: '', identity: {secret: s, secret_file: f}}\nlisten: {tcp: '', ws: ''}\nnats: {url: ''}\nadmin: {address: nope}\nlimits: {rate: -1}\nward: {webhook: {address: ':1'}}", nil)
+	_, err = load(t, "auth = { issuer = \"x\", apps = [\"\", \"a:b\"], jwks_url = \"x\", leeway = \"-1s\", query_parameter = \"\", identity = { secret = \"s\", secret_file = \"f\" } }\nlisten = { tcp = \"\", ws = \"\" }\nnats = { url = \"\" }\nadmin = { address = \"nope\" }\nlimits = { rate = -1 }\nward = { webhook = { address = \":1\" } }", nil)
 	for _, field := range []string{"auth.issuer", "auth.apps[0]", "auth.apps[1]", "auth.jwks_url", "auth.leeway", "query_parameter", "auth.identity", "listen", "nats.url", "admin.address", "limits.rate", "ward.webhook.secrets"} {
 		if err == nil || !strings.Contains(err.Error(), field) {
 			t.Errorf("no problem with %s in\n%v", field, err)
 		}
 	}
-	_, err = load(t, "auth: {issuer: 'https://i', apps: [a], jwks_url: 'http://ward:8080/keys', identity: {secret: c2hvcnQ=}}\nward: {webhook: {secrets: [x]}}", nil)
+	_, err = load(t, "auth = { issuer = \"https://i\", apps = [\"a\"], jwks_url = \"http://ward:8080/keys\", identity = { secret = \"c2hvcnQ=\" } }\nward = { webhook = { secrets = [\"x\"] } }", nil)
 	for _, field := range []string{"auth.jwks_url", "auth.identity.secret", "ward.webhook.address"} {
 		if err == nil || !strings.Contains(err.Error(), field) {
 			t.Errorf("no problem with %s in\n%v", field, err)
 		}
 	}
-	if _, err := load(t, "auth: {issuer: 'https://i', apps: []}", nil); err == nil || !strings.Contains(err.Error(), "auth.apps") {
+	if _, err := load(t, "auth = { issuer = \"https://i\", apps = [] }", nil); err == nil || !strings.Contains(err.Error(), "auth.apps") {
 		t.Errorf("no apps: %v", err)
 	}
 
-	good := minimal + `
-  jwks_url: http://127.0.0.1:8081/.well-known/jwks.json
-  identity: {secret: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH}
-tls: {cert_file: c.pem, key_file: k.pem}
-ward:
-  events: {disabled: true, stream: "a.b"}
-  webhook:
-    address: :8080
-    app_secrets: {app-1: [whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw]}
-services:
-  - {id: 1, name: chat, timeout: 2s}
+	good := strings.Replace(minimal, ` }`, `, jwks_url = "http://127.0.0.1:8081/.well-known/jwks.json", identity = { secret = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH" } }`, 1) + `
+tls = { cert_file = "c.pem", key_file = "k.pem" }
+ward = { events = { disabled = true, stream = "a.b" }, webhook = { address = ":8080", app_secrets = { app-1 = ["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"] } } }
+services = [{ id = 1, name = "chat", timeout = "2s" }]
 `
 	cfg, err := load(t, good, nil)
 	if err != nil {

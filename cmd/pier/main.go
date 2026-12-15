@@ -1,8 +1,8 @@
 // Command pier is the long-connection gateway of an instant messaging
 // platform.
 //
-//	pier -config pier.yaml        serve
-//	pier check -config pier.yaml  validate the configuration and exit
+//	pier -config pier.toml        serve
+//	pier check -config pier.toml  validate the configuration and exit
 //	pier version                  print the version
 package main
 

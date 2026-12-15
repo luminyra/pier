@@ -55,7 +55,7 @@ func Program(lookup func(string) (string, bool)) (conf.Program, []conf.Trigger) 
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	program := conf.Program{Name: "pier", Decode: config.Decode, Keys: "yaml", Env: true, Lookup: lookup}
+	program := conf.Program{Name: "pier", Decode: config.Decode, Keys: "toml", Env: true, Lookup: lookup}
 	key, ok := lookup("PIER_CONSUL_KEY")
 	if !ok || key == "" {
 		return program, nil

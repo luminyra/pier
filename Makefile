@@ -62,8 +62,8 @@ check: fmt-check tidy vet fix cover ## Run the repository checks
 build: ## Build bin/pier
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/pier ./cmd/pier
 
-run: ## Run pier with the configuration file CONFIG, examples/pier.yaml by default
-	$(GO) run ./cmd/pier -config $(or $(CONFIG),examples/pier.yaml)
+run: ## Run pier with the configuration file CONFIG, examples/pier.toml by default
+	$(GO) run ./cmd/pier -config $(or $(CONFIG),examples/pier.toml)
 
 image: ## Build the pier image from the workspace root, using go.work
 	docker build --build-arg GOPROXY="$$($(GO) env GOPROXY)" -f Dockerfile -t pier:dev ..

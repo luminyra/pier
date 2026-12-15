@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+Released as `v0.6.0`.
+
+- **Breaking:** the configuration file, and the Consul key, are TOML. `examples/pier.yaml` is now `examples/pier.toml` and the image runs `-config /etc/pier/pier.toml`. Sections become tables such as `[auth]`, and each service is a `[[services]]` table. Environment variables and flags are unchanged.
+- Requires ward/sdk v0.6.0, seal v0.7.0, conf v0.5.0, mint v0.2.0, sl v0.7.0, srv v0.7.0, dove/nats v0.7.0 and obs/telemetry v0.7.0.
+
 ## [0.5.1] - 2026-12-15
 
 Released as `v0.5.1`.

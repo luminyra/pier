@@ -189,7 +189,7 @@ type pier struct {
 
 func startPier(t testing.TB, config string) *pier {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pier.yaml")
+	path := filepath.Join(t.TempDir(), "pier.toml")
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -242,39 +242,18 @@ var identitySecret = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 4
 
 func config(natsURL, jwks, secret string) string {
 	return fmt.Sprintf(`
-node: node-a
-listen:
-  tcp: 127.0.0.1:0
-  ws: 127.0.0.1:0
-  allowed_origins: [https://app.example.com]
-auth:
-  issuer: %s
-  apps: [%s, %s]
-  jwks_url: %s
-  identity: {secret: %s}
-nats:
-  url: %s
-routes:
-  ttl: 30s
-services:
-  - {id: 1, name: chat, timeout: 2s}
-  - {id: 2, name: rooms, subject: rooms.v1, timeout: 1s}
-limits:
-  rate: 100
-  burst: 100
-drain:
-  rate: 1000
-  hint: try again
-ward:
-  webhook:
-    address: 127.0.0.1:0
-    app_secrets: {%s: [%s]}
-admin:
-  address: 127.0.0.1:0
-log:
-  level: debug
-lifecycle:
-  shutdown_timeout: 10s
+node = "node-a"
+listen = { tcp = "127.0.0.1:0", ws = "127.0.0.1:0", allowed_origins = ["https://app.example.com"] }
+auth = { issuer = "%s", apps = ["%s", "%s"], jwks_url = "%s", identity = { secret = "%s" } }
+nats = { url = "%s" }
+routes = { ttl = "30s" }
+services = [{ id = 1, name = "chat", timeout = "2s" }, { id = 2, name = "rooms", subject = "rooms.v1", timeout = "1s" }]
+limits = { rate = 100, burst = 100 }
+drain = { rate = 1000, hint = "try again" }
+ward = { webhook = { address = "127.0.0.1:0", app_secrets = { "%s" = ["%s"] } } }
+admin = { address = "127.0.0.1:0" }
+log = { level = "debug" }
+lifecycle = { shutdown_timeout = "10s" }
 `, issuer, appID, otherApp, jwks, identitySecret, natsURL, appID, secret)
 }
 

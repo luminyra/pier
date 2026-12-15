@@ -20,7 +20,7 @@ services:
     image: pier:dev
     depends_on: [nats]
     volumes:
-      - ./pier.yaml:/etc/pier/pier.yaml:ro
+      - ./pier.toml:/etc/pier/pier.toml:ro
     environment:
       # Inside the container, listen on every interface and reach NATS and
       # the example backend on the host.
