@@ -5,7 +5,8 @@
 pier is the long-connection gateway of an instant messaging platform. Android, iOS, macOS, Windows and web clients stay connected to a pier node for hours; pier checks who they are, keeps the connection alive, hands each request to the backend service that owns it over NATS, and lets any backend push frames to any device. It never looks inside a request or a push, so backends change their messages without redeploying pier.
 
 - **Thin by design.** The high 16 bits of a command name a service, configured in one YAML file; pier forwards the payload untouched to `<rpc_prefix>.<subject>` with NATS request and reply, and returns the answer. Frames of one connection are forwarded one at a time, so a user's messages reach the backend in the order they were sent.
-- **ward's tokens.** Connections authenticate with [ward](https://github.com/luminyra/ward) access tokens, checked against its JWKS, and refresh them in band. ward's webhooks close the connections of ended sessions and of deleted or disabled users at once.
+- **ward's tokens.** Connections authenticate with [ward](https://github.com/luminyra/ward) access tokens, checked with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk) against its keys, and refresh them in band. ward's events, from NATS or by webhook, close the connections of ended sessions and of deleted or disabled users at once.
+- **One identity for backends.** pier forwards the caller in the signed `Identity-*` headers of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), the same headers [quay](https://github.com/luminyra/quay) signs over HTTP, so a backend reads who is calling one way on both paths.
 - **Push from anywhere.** A backend delivers to a user's devices with a `moor.Router` on the same NATS cluster, whichever node holds them, and sees which devices are online and which apps are in the background.
 - **Apps kept apart.** Connections are keyed by app and user, so apps that share ward's pool of users never reach, replace or close each other's connections.
 - **Two transports, one frame format.** Raw TCP for native apps, WebSocket for browsers, optionally behind TLS, built on [moor](https://github.com/luminyra/moor).
@@ -61,9 +62,9 @@ The backend answered the request (command `0x00010001`, service 1, method 1) wit
 
 Durations are written like `500ms`, `5s` or `2m`. Decoding is strict: an unknown key, or a key without a value, is an error, and every problem is reported at once with its field, such as `services[1].subject`.
 
-`PIER_CONFIG` names the file when `-config` does not, and `${NAME}` in the file is replaced from the environment, which keeps secrets out of it. Most settings can be overridden by `PIER_` variables, such as `PIER_NATS_URL`, `PIER_NODE` or `PIER_WEBHOOK_SECRETS`; `pier -h` lists them. With `PIER_CONSUL_KEY` set, pier reads the YAML document from that Consul key first (`PIER_CONSUL_ADDR`, `PIER_CONSUL_TOKEN`), and the file and the environment override it.
+`PIER_CONFIG` names the file when `-config` does not, and `${NAME}` in the file is replaced from the environment, which keeps secrets out of it. Most settings can be overridden by `PIER_` variables, such as `PIER_NATS_URL`, `PIER_NODE` or `PIER_AUTH_IDENTITY_SECRET`; `pier -h` lists them. With `PIER_CONSUL_KEY` set, pier reads the YAML document from that Consul key first (`PIER_CONSUL_ADDR`, `PIER_CONSUL_TOKEN`), and the file and the environment override it.
 
-pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services`, `limits` and the webhook's `secrets`, `forward_url` and `forward_timeout` apply at once; a change to anything else is logged and waits for the next start. An invalid configuration is logged and the previous one stays.
+pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services`, `limits`, `auth.identity` (its file is read again) and `ward.webhook.secrets` and `app_secrets` apply at once; a change to anything else is logged and waits for the next start. An invalid configuration is logged and the previous one stays.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -72,13 +73,13 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `listen.ws` | `:7001` | WebSocket, on every path. Empty turns it off. |
 | `listen.allowed_origins` | none | Browser origins allowed to upgrade, such as `https://app.example.com`, or `"*"`. Requests without an `Origin`, as native apps send, and same-origin requests are always allowed. |
 | `tls.cert_file`, `tls.key_file`, `tls.certificates` | none | Serve TLS on both listeners; certificates reload when their files change ([mint](https://github.com/luminyra/mint)). |
-| `auth.issuer` | required | ward's `issuer` setting, the tokens' `iss`. |
-| `auth.audience` | required | The app IDs whose tokens are accepted, the tokens' `aud`; no `:` in them. |
-| `auth.jwks_url` | required | ward's `/.well-known/jwks.json`. |
+| `auth.issuer` | required | ward's `issuer` setting, its public URL and the tokens' `iss`. Only access tokens (`typ` `at+jwt`) pass, with ward's keys from `<issuer>/.well-known/jwks.json`. |
+| `auth.apps` | required | The app IDs whose tokens are accepted, the tokens' `aud`; no `:` in them. |
+| `auth.jwks_url` | `<issuer>/.well-known/jwks.json` | Where to fetch ward's keys instead, such as ward's address inside the cluster. |
 | `auth.jwks.ttl`, `min_refresh`, `max_stale`, `allow_http` | `1h`, `1m`, `1h`, false | Key caching ([seal](https://github.com/luminyra/seal)); `allow_http` permits a plain `http` URL outside loopback. |
-| `auth.algorithms` | RS256, ES256, EdDSA | Accepted signing algorithms. |
 | `auth.leeway` | `30s` | Allowed clock skew. |
 | `auth.query_parameter` | `access_token` | Query parameter that may carry a browser's token; `"-"` turns it off. |
+| `auth.identity.secret`, `secret_file` | none | Signs the `Identity-*` headers of forwarded requests: base64 of at least 32 bytes, such as `openssl rand -base64 48`, the value backends list in the ward SDK's `gateway_secrets`. The file is read again on every reload. Without one the headers go unsigned. |
 | `nats.url` | `nats://127.0.0.1:4222` | NATS servers, comma-separated. |
 | `nats.creds_file` | none | NATS credentials file. |
 | `nats.rpc_prefix` | `im.rpc` | Requests go to `<rpc_prefix>.<subject>`. |
@@ -98,11 +99,14 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `connections.max_concurrency` | 128 per CPU | Requests handled at once across connections. |
 | `drain.rate` | spread over 80% of the shutdown time | Connections per second asked to reconnect when the node stops. |
 | `drain.hint` | none | Text of those Close frames, such as another address. |
-| `webhook.address` | none | Listener for ward's webhooks, such as `:8080`. Empty turns webhooks off. Must differ from `admin.address`. |
-| `webhook.path` | `/hooks/ward` | Path ward posts to. |
-| `webhook.secrets` | required with an address | ward's webhook secrets (`whsec_…`); any one may match, so list the new one while rotating. |
-| `webhook.forward_url` | none | Receives every verified webhook as it came. |
-| `webhook.forward_timeout` | `8s` | Bounds the forwarded request; ward waits 10s. |
+| `ward.events.disabled` | false | Stops consuming ward's events from NATS. |
+| `ward.events.stream` | `WARD_EVENTS` | ward's JetStream stream. pier waits for it to exist. |
+| `ward.events.subject_prefix` | `ward.events` | ward's `nats.subject_prefix`. |
+| `ward.events.group` | `pier` | The durable consumer that pier's nodes share. |
+| `ward.webhook.address` | none | Listener for ward's webhooks, such as `:8080`, for a ward that does not publish to NATS. Empty turns webhooks off. Must differ from `admin.address`. |
+| `ward.webhook.path` | `/hooks/ward` | Path ward posts to. |
+| `ward.webhook.secrets` | none | Secrets (`whsec_…`) of webhooks that take the events of every app; list the new one too while rotating. |
+| `ward.webhook.app_secrets` | none | Secrets of each app's own webhooks, by app ID: `{<app>: [whsec_…]}`. A secret of one app passes no event of another. |
 | `admin.address` | `127.0.0.1:9901` | Probes, metrics and status. |
 | `admin.allow_remote` | false | Serves `/status` to peers that are not on the loopback interface; probes and metrics are always served. |
 | `admin.disabled` | false | Turns the admin listener off. |
@@ -122,8 +126,11 @@ tls:
   key_file: /etc/pier/tls.key
 auth:
   issuer: https://auth.example.com
-  audience: [01J9ZQ4M3V6B7N8P9R0S1T2U3W]
-  jwks_url: https://auth.example.com/.well-known/jwks.json
+  apps: [01J9ZQ4M3V6B7N8P9R0S1T2U3W]
+  jwks_url: http://ward.auth.svc:8080/.well-known/jwks.json # inside the cluster
+  jwks: {allow_http: true}
+  identity:
+    secret_file: /etc/pier/identity # shared with the backends
 nats:
   url: nats://nats-0.nats:4222,nats://nats-1.nats:4222,nats://nats-2.nats:4222
   creds_file: /etc/pier/nats.creds
@@ -136,10 +143,11 @@ services:
 limits:
   rate: 20
   burst: 40
-webhook:
-  address: :8080
-  secrets: ["${WARD_WEBHOOK_SECRET}"]
-  forward_url: http://chat-api.internal/hooks/ward
+# ward publishes its events to this NATS cluster (ward's nats.url); pier
+# consumes them from the WARD_EVENTS stream.
+ward:
+  events:
+    group: pier
 admin:
   address: :9901
 lifecycle:
@@ -257,15 +265,18 @@ A backend is any process on the NATS cluster that answers a service's subject. p
 
 ### Answering requests
 
-Requests for service `{id: 1, name: chat}` arrive on `im.rpc.chat`, as [dove](https://github.com/luminyra/dove) requests: the payload is the client's, unchanged, and the headers say who sent it.
+Requests for service `{id: 1, name: chat}` arrive on `im.rpc.chat`, as [dove](https://github.com/luminyra/dove) requests: the payload is the client's, unchanged, and the headers say who sent it and how. The names, defaults and helpers are in [`github.com/luminyra/pier/api`](api), a module without dependencies.
 
 | Header | Value |
 | --- | --- |
-| `Pier-User` | The user ID, the token's `sub`. Push and kick by `<Pier-App>:<Pier-User>`, as [below](#pushing-to-devices). |
-| `Pier-Session` | The session ID, the token's `sid`. |
-| `Pier-Device` | The device ID, the token's `device_id`, or the session ID without one. |
-| `Pier-Platform` | The token's `platform`, such as `ios`; absent without one. |
-| `Pier-App` | The app ID the token was issued for, its `aud`. |
+| `Identity-Subject` | The user ID, the token's `sub`. Push and kick by `pier.UserKey(app, user)`, as [below](#pushing-to-devices). |
+| `Identity-App` | The app ID the token was issued for, its `aud`. |
+| `Identity-Session` | The session ID, the token's `sid`. |
+| `Identity-Device` | The device ID, the token's `device_id`, or the session ID without one. |
+| `Identity-Platform` | The token's `platform`, such as `ios`; absent without one. |
+| `Identity-Issuer`, `Identity-Roles`, `Identity-Org`, `Identity-Org-Roles`, `Identity-Scopes` | The token's `iss`, roles, organization and scopes, when it has them. |
+| `Identity-Auth-Method` | `jwt`. |
+| `Identity-Signature` | `t=<seconds>,v1=<HMAC>` over the `Identity-*` headers, with `auth.identity.secret`; absent without one. |
 | `Pier-Command` | The full 32-bit command, in decimal. |
 | `Pier-Method` | Its low 16 bits, in decimal. |
 | `Pier-Request-Id` | A unique ID of this request, also the message ID; log it. |
@@ -273,10 +284,15 @@ Requests for service `{id: 1, name: chat}` arrive on `im.rpc.chat`, as [dove](ht
 | `Pier-Transport` | `tcp` or `ws`. |
 | `traceparent`, `tracestate` | W3C trace context of pier's span. |
 
-pier has verified the token: trust these headers, and make sure that only pier and your services can publish on `im.rpc.>` (NATS accounts or permissions). Answer with a `dove.Responder` in a queue group, so that the replicas of a service share the requests:
+The `Identity-*` headers are those of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), which [quay](https://github.com/luminyra/quay) also signs for HTTP requests. Give pier and the backends the same identity secret and read them with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk): `verifier.ReadIdentity(pass.MapCarrier(req.Headers))` checks the signature and that the app is one of the verifier's, and returns a `ward.Identity`. Without a secret, pier writes them unsigned; read them with `pass.Read` only where NATS accounts or permissions ensure that nothing but pier publishes on `im.rpc.>`. Answer with a `dove.Responder` in a queue group, so that the replicas of a service share the requests:
 
+<!-- Uses github.com/luminyra/pier/api as pier, github.com/luminyra/ward/sdk as ward and github.com/luminyra/seal/pass. -->
 ```go
-exchange, err := dovenats.NewExchange(dovenats.ExchangeConfig{Conn: nc, Prefix: "im.rpc"})
+verifier, err := ward.NewVerifier(ward.VerifierConfig{Issuer: issuer, Apps: apps, GatewaySecrets: []string{identitySecret}})
+if err != nil {
+	return err
+}
+exchange, err := dovenats.NewExchange(dovenats.ExchangeConfig{Conn: nc, Prefix: pier.DefaultRPCPrefix})
 if err != nil {
 	return err
 }
@@ -285,14 +301,21 @@ if err != nil {
 	return err
 }
 responder := dove.NewResponder(calls, func(ctx context.Context, req dove.Message) (dove.Message, error) {
-	user := req.Headers["Pier-User"]
-	switch req.Headers["Pier-Method"] {
-	case "1": // SendMessage
+	who, err := verifier.ReadIdentity(pass.MapCarrier(req.Headers))
+	if err != nil {
+		return dove.Message{}, errs.Wrap(err, "unknown caller", errs.Code.Attr("UNAUTHENTICATED"))
+	}
+	r, err := pier.ReadRequest(req.Headers)
+	if err != nil {
+		return dove.Message{}, errs.Wrap(err, "no command", errs.Code.Attr("INVALID_ARGUMENT"))
+	}
+	switch r.Method() {
+	case 1: // SendMessage
 		var msg chatv1.SendMessage
 		if err := proto.Unmarshal(req.Payload, &msg); err != nil {
 			return dove.Message{}, errs.New("bad message", errs.Code.Attr("INVALID_ARGUMENT"))
 		}
-		ack, err := chat.Send(ctx, user, &msg)
+		ack, err := chat.Send(ctx, who.AppID, who.UserID, &msg)
 		if err != nil {
 			return dove.Message{}, err // its errs.Code, or INTERNAL, reaches the client
 		}
@@ -309,7 +332,7 @@ An error's outermost `errs.Code` becomes the client's `code`, and its `errs.Publ
 
 Backends push with a `moor.Router` that shares pier's route bucket and push prefix; they need no node IDs, which the routes name.
 
-pier keys every connection by **app and user**: moor's user is `<app>:<user>`, the `Pier-App` and `Pier-User` headers joined by a colon, such as `01J9ZQ4M3V6B7N8P9R0S1T2U3W:0193c1d2-…`. ward lets several apps share one pool of users, so the same user ID signs in to each of them; with the app in the key, a backend of one app reaches only that app's devices, a device signing in to one app does not replace its connection to another, and ward's webhooks for one app close only that app's connections. So every `moor.Target`, `Lookup` and route that a backend handles names `app + ":" + user`, never the bare user ID:
+pier keys every connection by **app and user**: moor's user is `<app>:<user>`, `pier.UserKey(who.AppID, who.UserID)`, such as `01J9ZQ4M3V6B7N8P9R0S1T2U3W:0193c1d2-…`. ward lets several apps share one pool of users, so the same user ID signs in to each of them; with the app in the key, a backend of one app reaches only that app's devices, a device signing in to one app does not replace its connection to another, and ward's webhooks for one app close only that app's connections. So every `moor.Target`, `Lookup` and route that a backend handles names `app + ":" + user`, never the bare user ID:
 
 ```go
 nc, err := natsgo.Connect(natsURL)
@@ -320,53 +343,53 @@ js, err := jetstream.New(nc)
 if err != nil {
 	return err
 }
-locator, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: "moor_routes"}) // routes.bucket
+locator, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: pier.DefaultRoutesBucket}) // routes.bucket
 if err != nil {
 	return err
 }
-direct, err := dovenats.NewDirect(dovenats.DirectConfig{Conn: nc, Prefix: "im.push"}) // nats.push_prefix
+direct, err := dovenats.NewDirect(dovenats.DirectConfig{Conn: nc, Prefix: pier.DefaultPushPrefix}) // nats.push_prefix
 if err != nil {
 	return err
 }
 router := &moor.Router{Locator: locator, Publisher: direct}
 
-// In a request handler: the app, the sender and the sender's session.
-app, sender, senderSession := req.Headers["Pier-App"], req.Headers["Pier-User"], req.Headers["Pier-Session"]
-
+// In a request handler, who is the sender, from ReadIdentity.
 // A new message for bob's devices in this app, and for the sender's other
 // devices in it, except the connection that sent it:
 err = router.Deliver(ctx, moor.Frame{Kind: moor.KindPush, Command: cmdNewMessage, Payload: body},
-	moor.Target{User: app + ":" + "bob"},
-	moor.Target{User: app + ":" + sender, Except: senderSession},
+	moor.Target{User: pier.UserKey(who.AppID, "bob")},
+	moor.Target{User: pier.UserKey(who.AppID, who.UserID), Except: who.SessionID},
 )
 ```
 
 A target of the bare user ID matches no connection, so nothing is delivered. In the route bucket, moor's NATS locator keeps keys of letters, digits, `-` and `_` as they are and stores others, such as these with their `:`, as `=` and their base64url; backends never see that, as they pass and get the plain `<app>:<user>`.
 
-`Deliver` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `router.Kick(ctx, moor.Reason(500), "…", moor.Target{User: app + ":" + user})` closes connections the same way.
+`Deliver` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `router.Kick(ctx, moor.Reason(pier.ReasonSessionEnded), "…", moor.Target{User: pier.UserKey(app, user)})` closes connections the same way.
 
-`locator.Lookup(ctx, app+":"+user)` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when no route is in the foreground, send an offline push notification, for example with [beam](https://github.com/luminyra/beam) and the tokens ward holds. `locator.Watch` reports every change, for presence, of every app: a route's `User` is the key, so split it at the first `:` (app IDs hold none) and skip other apps' routes.
+`locator.Lookup(ctx, pier.UserKey(app, user))` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when no route is in the foreground, send an offline push notification, for example with [beam](https://github.com/luminyra/beam) and the tokens ward holds. `locator.Watch` reports every change, for presence, of every app: a route's `User` is the key, so split it with `pier.SplitUserKey` (app IDs hold no `:`) and skip other apps' routes.
 
 ### Hearing from ward
 
-ward posts to one webhook URL per app. Point it at pier's webhook listener, which should be reachable from ward only:
+pier closes connections when ward ends what they stand for, on every node, by the key `<appId>:<userId>` and only for apps in `auth.apps`:
 
-```sh
-curl -s "${admin[@]}" -d '{"url":"http://pier.chat.svc:8080/hooks/ward"}' "$base/v1/apps/${app}:setWebhook"
-# {"app":{...},"secret":"whsec_..."}
-```
-
-and put the secret in `webhook.secrets`; with several apps in `auth.audience`, point each app's webhook at pier and list each secret. pier verifies each webhook ([Standard Webhooks](https://www.standardwebhooks.com), with [hail](https://github.com/luminyra/hail)) and, for apps in `auth.audience`, closes connections of the event's `appId` on every node, by the key `<appId>:<userId>`:
-
-| Webhook | pier closes |
+| Event | pier closes |
 | --- | --- |
 | `session.ended` | The session's connections, with reason 500 and ward's reason in the text. |
 | `user.deleted` | All of the user's connections to the app, with reason 501. |
 | `user.updated` with `disabled: true` | All of the user's connections to the app, with reason 502. |
 
-A webhook never closes another app's connections. Apps that share a pool of users each hear of every change to its users, so a user deleted or disabled in the pool gets one webhook per app, and each closes that app's connections.
+An event never closes another app's connections. Apps that share a pool of users each hear of every change to its users, so a user deleted or disabled in the pool gets one event per app, and each closes that app's connections. Events may come twice; closing a closed session does nothing.
 
-Since the app has only the one URL, set `webhook.forward_url` to your backend's own receiver: pier passes every verified webhook on unchanged, body and `Webhook-*` headers, so the backend can verify it with the same secret, and answers ward with the backend's status. A backend that fails, answers 5xx or takes longer than `forward_timeout` makes pier answer 502, so ward retries; a failed kick makes pier answer 503. Retries are harmless: closing a closed session does nothing.
+**From NATS** (recommended). With its `nats` setting, ward publishes every event to the JetStream stream `WARD_EVENTS`, on `ward.events.<type>`. Point ward at pier's NATS cluster, and pier's nodes consume the stream through one durable consumer that they share (`ward.events.group`), so one node acts on each event, from the moment the consumer is first created. pier starts without the stream and consumes it once ward has created it. pier's NATS user needs to read the stream and create its consumer; `ward.events.disabled: true` turns this off.
+
+**By webhook.** For a ward that does not publish to NATS, give pier a webhook listener, reachable from ward only, and create a webhook for it in each app, or one for every app, taking the `session.ended` and `user.*` events:
+
+```sh
+curl -s "${admin[@]}" -d '{"url":"http://pier.chat.svc:8080/hooks/ward","eventTypes":["session.ended","user.*"]}' "$base/v1/apps/${app}/webhooks"
+# {"webhook":{...},"secret":"whsec_..."}
+```
+
+and put each app's secret in `ward.webhook.app_secrets` under its ID, or the secret of a webhook of every app in `ward.webhook.secrets`. pier verifies each webhook with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk) and answers 204, 401 to one ward did not sign, and 500 when a kick failed, which ward retries. ward gives an app up to 20 webhooks, so the app's backend has webhooks of its own; pier no longer passes them on.
 
 ## Operating
 
@@ -388,19 +411,19 @@ Since the app has only the one URL, set `webhook.forward_url` to your backend's 
 | `moor_connection_events_total` | `moor_event`, `moor_close_reason`, `moor_transport` | `connected`, `disconnected`, `refused`, `overflow` and `refresh-failed`. |
 | `moor_messages_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
 | `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's. |
-| `pier_kicks_total` | `event` | Connections closed by ward's webhooks, by webhook type. |
-| `pier_webhooks_total` | `event`, `status` | Webhooks received and the status answered. |
+| `pier_kicks_total` | `event` | Kicks that ward's events caused, by event type, from NATS or by webhook. |
+| `pier_webhooks_total` | `status` | Webhooks received and the status answered. |
 | `go_*` | | Go runtime memory, allocations, goroutines, GC goal and limits, as the OpenTelemetry conventions name them. |
 
 The connection metrics come from [otelmoor](https://github.com/luminyra/obs/tree/main/otelmoor), so every moor-based service reports them under the same names.
 
-**Traces.** Each forwarded request gets a client span, `request <subject>`, from `oteldove.Requester`, and its trace context travels in the request headers; `oteldove.ResponderMiddleware` on the responder continues it as a server span.
+**Traces.** Each forwarded request gets a client span, `request <subject>`, from `oteldove.Requester`, and its trace context travels in the request headers; `oteldove.ResponderMiddleware` on the responder continues it as a server span. Each of ward's events from NATS gets a consumer span that continues ward's trace.
 
 **Logs.** JSON by default; with `telemetry.otlp_logs` and an endpoint, each record also goes to the collector, linked to its trace. At `debug`, pier logs each connection and disconnection with the user, as `<app>:<user>`, device, session and reason, and each failed request; unavailable backends and timeouts are logged at `warn`.
 
 ## Development
 
-pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself. A standalone checkout builds once the module versions it requires (moor v0.3.0, dove v0.4.0, obs otelmoor v0.1.0) are released.
+pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; a standalone checkout uses the released versions in `go.mod`. The repository holds two modules: pier itself and [`api`](api), the contract with backends, released with `api/vX.Y.Z` tags.
 
 ```sh
 make check   # Formatting, module, vet and go fix checks; race tests with at least 90% coverage
@@ -410,7 +433,7 @@ make image   # The pier:dev image, built from the workspace root
 make help    # Every target
 ```
 
-The tests run pier in process against an embedded NATS server with JetStream, with tokens signed by a test key served as a JWKS: they connect over TCP, TLS and WebSocket, forward requests to a responder, map its errors, refresh tokens, set the background flag, push through a backend's `moor.Router`, keep two apps of one shared pool of users apart, close a session and a user by signed webhooks and drain. The examples are tested too.
+The tests run pier in process against an embedded NATS server with JetStream, with tokens signed by a test key served as a JWKS: they connect over TCP, TLS and WebSocket, forward requests to a responder that checks the signed identity with ward's SDK, map its errors, refresh tokens, set the background flag, push through a backend's `moor.Router`, keep two apps of one shared pool of users apart, close sessions and users by ward's events on NATS and by signed webhooks, wait for ward's stream, and drain. The examples are tested too.
 
 ## License
 

@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,10 +23,13 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/moor"
 	moornats "github.com/luminyra/moor/nats"
+	pierapi "github.com/luminyra/pier/api"
 	"github.com/luminyra/pier/internal/app"
-	"github.com/luminyra/pier/internal/gateway"
 	"github.com/luminyra/pier/internal/testclient"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/pass"
+	"github.com/luminyra/ward/event"
+	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/nats-io/nats-server/v2/server"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -165,7 +169,7 @@ func startBackend(t testing.TB, natsURL string) *backend {
 
 func (b *backend) answer(_ context.Context, req dove.Message) (dove.Message, error) {
 	b.seen <- req
-	if req.Headers[gateway.HeaderMethod] == "2" {
+	if req.Headers[pierapi.HeaderMethod] == "2" {
 		return dove.Message{}, errs.New("no such chat", errs.Code.Attr("NOT_FOUND"), errs.Public.Attr("No such chat."))
 	}
 	return dove.Message{Payload: append([]byte("ack:"), req.Payload...)}, nil
@@ -229,7 +233,10 @@ func startPier(t testing.TB, config string) *pier {
 	return p
 }
 
-func config(natsURL, jwks, secret, forward string) string {
+// identitySecret is the base64 of 48 bytes that pier signs identities with.
+var identitySecret = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 48))
+
+func config(natsURL, jwks, secret string) string {
 	return fmt.Sprintf(`
 node: node-a
 listen:
@@ -238,8 +245,9 @@ listen:
   allowed_origins: [https://app.example.com]
 auth:
   issuer: %s
-  audience: [%s, %s]
+  apps: [%s, %s]
   jwks_url: %s
+  identity: {secret: %s}
 nats:
   url: %s
 routes:
@@ -253,17 +261,57 @@ limits:
 drain:
   rate: 1000
   hint: try again
-webhook:
-  address: 127.0.0.1:0
-  secrets: [%s]
-  forward_url: %s
+ward:
+  webhook:
+    address: 127.0.0.1:0
+    app_secrets: {%s: [%s]}
 admin:
   address: 127.0.0.1:0
 log:
   level: debug
 lifecycle:
   shutdown_timeout: 10s
-`, issuer, appID, otherApp, jwks, natsURL, secret, forward)
+`, issuer, appID, otherApp, jwks, identitySecret, natsURL, appID, secret)
+}
+
+// wardStream creates the stream that ward publishes its events to, and
+// returns a publisher of events as ward's outbox relay sends them.
+func wardStream(t testing.TB, natsURL string) func(id string, t event.Type, data any) {
+	t.Helper()
+	nc, err := natsgo.Connect(natsURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: "WARD_EVENTS", Subjects: []string{"ward.events.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	publisher := dovenats.NewPublisher(js)
+	return func(id string, typ event.Type, data any) {
+		body, err := json.Marshal(map[string]any{"type": typ, "timestamp": time.Now().UTC(), "data": data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := publisher.Publish(context.Background(), dove.Message{
+			Topic: event.Subject("", typ), ID: id, Payload: body, Headers: map[string]string{event.HeaderType: string(typ)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// waitLog waits until the log says what.
+func waitLog(t testing.TB, log *logBuffer, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); !strings.Contains(log.String(), what); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %q in the log\n%s", what, log)
+		}
+	}
 }
 
 func get(t testing.TB, url string) (int, string) {
@@ -282,13 +330,9 @@ func TestEndToEnd(t *testing.T) {
 	w := startWard(t)
 	be := startBackend(t, natsURL)
 	secret := hail.NewSecret()
-	forwarded := make(chan http.Header, 4)
-	appBackend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		forwarded <- r.Header
-		rw.WriteHeader(http.StatusOK)
-	}))
-	defer appBackend.Close()
-	p := startPier(t, config(natsURL, w.url, secret.Encode(), appBackend.URL))
+	publish := wardStream(t, natsURL)
+	p := startPier(t, config(natsURL, w.url, secret.Encode()))
+	waitLog(t, p.log, "consuming ward's events")
 
 	// A phone over TCP.
 	phone, err := testclient.TCP(p.addrs["tcp"].String())
@@ -310,12 +354,20 @@ func TestEndToEnd(t *testing.T) {
 	}
 	req := <-be.seen
 	for k, v := range map[string]string{
-		gateway.HeaderUser: "ada", gateway.HeaderSession: "sid-1", gateway.HeaderDevice: "dev-1", gateway.HeaderPlatform: "ios",
-		gateway.HeaderApp: appID, gateway.HeaderNode: "node-a", gateway.HeaderMethod: "1", gateway.HeaderCommand: fmt.Sprint(chat | 1),
+		pierapi.HeaderNode: "node-a", pierapi.HeaderMethod: "1", pierapi.HeaderCommand: fmt.Sprint(chat | 1),
 	} {
 		if req.Headers[k] != v {
 			t.Errorf("header %s = %q, want %q", k, req.Headers[k], v)
 		}
+	}
+	// The backend checks the identity that pier signed, with ward's SDK.
+	verifier, err := wardsdk.NewVerifier(wardsdk.VerifierConfig{Issuer: issuer, Apps: []string{appID, otherApp}, GatewaySecrets: []string{identitySecret}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := verifier.ReadIdentity(pass.MapCarrier(req.Headers))
+	if err != nil || who.UserID != "ada" || who.SessionID != "sid-1" || who.DeviceID != "dev-1" || who.Platform != "ios" || who.AppID != appID || who.Issuer != issuer {
+		t.Fatalf("identity %+v, %v", who, err)
 	}
 	if req.Headers["traceparent"] == "" {
 		t.Errorf("no trace context in %v", req.Headers)
@@ -342,10 +394,10 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// Background, as the cluster's routes see it.
-	if f, err = phone.Call(moor.KindRequest, gateway.CommandSetBackground, 5, []byte{1}, nil); err != nil || f.Flags != 0 {
+	if f, err = phone.Call(moor.KindRequest, pierapi.CommandSetBackground, 5, []byte{1}, nil); err != nil || f.Flags != 0 {
 		t.Fatalf("background %+v, %v", f, err)
 	}
-	routes, err := be.locator.Lookup(t.Context(), gateway.UserKey(appID, "ada"))
+	routes, err := be.locator.Lookup(t.Context(), pierapi.UserKey(appID, "ada"))
 	if err != nil || len(routes) != 1 || !routes[0].Background || routes[0].Node != "node-a" {
 		t.Fatalf("routes %+v, %v", routes, err)
 	}
@@ -378,7 +430,7 @@ func TestEndToEnd(t *testing.T) {
 	if f, err = tablet.Call(moor.KindRequest, chat|1, 1, []byte("hi"), nil); err != nil || f.Flags != 0 {
 		t.Fatalf("tablet %+v, %v", f, err)
 	}
-	if req := <-be.seen; req.Headers[gateway.HeaderUser] != "ada" || req.Headers[gateway.HeaderApp] != otherApp {
+	if req := <-be.seen; req.Headers[pass.HeaderSubject] != "ada" || req.Headers[pass.HeaderApp] != otherApp {
 		t.Fatalf("tablet headers %v", req.Headers)
 	}
 
@@ -401,42 +453,44 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("tablet push %+v, %v", f, err)
 	}
 
-	webhook := func(id, body string) {
-		t.Helper()
-		hook, _ := http.NewRequest(http.MethodPost, "http://"+p.addrs["webhook"].String()+"/hooks/ward", strings.NewReader(body))
-		hook.Header.Set("Content-Type", "application/json")
-		hail.SetHeaders(hook.Header, id, time.Now(), []byte(body), secret)
-		hookResp, err := http.DefaultClient.Do(hook)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hookResp.Body.Close()
-		if hookResp.StatusCode != http.StatusOK {
-			t.Fatalf("webhook: %d", hookResp.StatusCode)
-		}
-		if h := <-forwarded; h.Get("Webhook-Id") != id {
-			t.Fatalf("forwarded headers %v", h)
-		}
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-
-	// ward ends the browser's session.
-	webhook("msg_1", fmt.Sprintf(`{"type":"session.ended","timestamp":"%s","data":{"appId":%q,"userId":"ada","sessionId":"sid-2","reason":"logout"}}`, now, appID))
+	// ward ends the browser's session, as its events on NATS tell.
+	publish("evt_1", event.SessionEnded, event.SessionData{AppID: appID, UserID: "ada", SessionID: "sid-2", Reason: event.ReasonLogout})
 	f, err = browser.Next(moor.KindClose)
-	if reason, text := moor.ParseClose(f.Payload); err != nil || reason != gateway.ReasonSessionEnded || text != "session ended: logout" {
+	if reason, text := moor.ParseClose(f.Payload); err != nil || reason != moor.Reason(pierapi.ReasonSessionEnded) || text != "session ended: logout" {
 		t.Fatalf("browser: %d %q %v", reason, text, err)
 	}
 
-	// The other app's user.deleted closes the tablet, and not the phone.
-	webhook("msg_2", fmt.Sprintf(`{"type":"user.deleted","timestamp":"%s","data":{"appId":%q,"user":{"userId":"ada"}}}`, now, otherApp))
+	// The other app's user.deleted, by webhook, closes the tablet, and not
+	// the phone.
+	body := fmt.Sprintf(`{"type":"user.deleted","timestamp":"%s","data":{"appId":%q,"user":{"userId":"ada"}}}`, time.Now().UTC().Format(time.RFC3339), otherApp)
+	post := func(body string) int {
+		t.Helper()
+		hook, _ := http.NewRequest(http.MethodPost, "http://"+p.addrs["webhook"].String()+"/hooks/ward", strings.NewReader(body))
+		hail.SetHeaders(hook.Header, "msg_2", time.Now(), []byte(body), secret)
+		resp, err := http.DefaultClient.Do(hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	// The secret is appID's: it passes no event of otherApp.
+	if status := post(body); status != http.StatusUnauthorized {
+		t.Fatalf("other app's webhook: %d", status)
+	}
+	publish("evt_2", event.UserDeleted, event.UserData{AppID: otherApp, User: event.User{UserID: "ada"}})
 	f, err = tablet.Next(moor.KindClose)
-	if reason, _ := moor.ParseClose(f.Payload); err != nil || reason != gateway.ReasonUserDeleted {
+	if reason, _ := moor.ParseClose(f.Payload); err != nil || reason != moor.Reason(pierapi.ReasonUserDeleted) {
 		t.Fatalf("tablet: %d %v", reason, err)
 	}
 	if f, err = phone.Call(moor.KindRequest, chat|1, 6, nil, nil); err != nil || f.Flags != 0 {
 		t.Fatalf("phone after the other app's kick %+v, %v", f, err)
 	}
 	<-be.seen
+	// A webhook of the app itself is acted on: no session sid-9 is open.
+	if status := post(strings.ReplaceAll(strings.Replace(body, "user.deleted", "session.ended", 1), otherApp, appID)); status != http.StatusNoContent {
+		t.Fatalf("webhook: %d", status)
+	}
 
 	// Admin.
 	admin := "http://" + p.addrs["admin"].String()
@@ -474,7 +528,7 @@ func TestEndToEnd(t *testing.T) {
 	if err := <-stopped; err != nil {
 		t.Fatal(err)
 	}
-	if routes, _ := be.locator.Lookup(t.Context(), gateway.UserKey(appID, "ada")); len(routes) != 0 {
+	if routes, _ := be.locator.Lookup(t.Context(), pierapi.UserKey(appID, "ada")); len(routes) != 0 {
 		t.Fatalf("routes left after drain: %+v", routes)
 	}
 }

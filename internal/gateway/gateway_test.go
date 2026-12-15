@@ -1,11 +1,15 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +17,11 @@ import (
 	"github.com/luminyra/dove"
 	"github.com/luminyra/errs"
 	"github.com/luminyra/moor"
+	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/pier/internal/testclient"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/pass"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
@@ -36,16 +42,23 @@ func TestForward(t *testing.T) {
 	}
 	req := <-h.seen
 	want := map[string]string{
-		HeaderUser: "ada", HeaderSession: "sid-ada", HeaderDevice: "dev-ada", HeaderPlatform: "ios",
-		HeaderApp: app, HeaderCommand: fmt.Sprint(chat | 1), HeaderMethod: "1", HeaderNode: "node-1", HeaderTransport: "tcp",
+		pass.HeaderSubject: "ada", pass.HeaderSession: "sid-ada", pass.HeaderDevice: "dev-ada", pass.HeaderPlatform: "ios",
+		pass.HeaderApp: app, pass.HeaderIssuer: issuer, pass.HeaderAuthMethod: "jwt",
+		pier.HeaderCommand: fmt.Sprint(chat | 1), pier.HeaderMethod: "1", pier.HeaderNode: "node-1", pier.HeaderTransport: "tcp",
 	}
 	for k, v := range want {
 		if req.Headers[k] != v {
 			t.Errorf("header %s = %q, want %q", k, req.Headers[k], v)
 		}
 	}
-	if req.Headers[HeaderRequestID] == "" || req.Headers[HeaderRequestID] != req.ID {
-		t.Errorf("request ID header %q, message ID %q", req.Headers[HeaderRequestID], req.ID)
+	if _, ok := req.Headers[pass.HeaderSignature]; ok {
+		t.Error("signed without a secret")
+	}
+	if req.Headers[pier.HeaderRequestID] == "" || req.Headers[pier.HeaderRequestID] != req.ID {
+		t.Errorf("request ID header %q, message ID %q", req.Headers[pier.HeaderRequestID], req.ID)
+	}
+	if r, err := pier.ReadRequest(req.Headers); err != nil || r.Command != chat|1 || r.ID != req.ID {
+		t.Errorf("request %+v, %v", r, err)
 	}
 	if !strings.HasPrefix(req.Headers["traceparent"], "00-") {
 		t.Errorf("traceparent %q", req.Headers["traceparent"])
@@ -80,13 +93,13 @@ func TestForwardErrors(t *testing.T) {
 		message string
 	}{
 		{chat | 2, nil, "NOT_FOUND", "No such chat."},
-		{chat | 3, nil, CodeInternal, ""},
-		{chat | 4, nil, CodeTimeout, ""},
-		{chat | 5, nil, CodeTooLarge, ""},
-		{chat | 1, make([]byte, 5000), CodeTooLarge, ""},
-		{2<<16 | 1, nil, CodeUnavailable, ""},
-		{9<<16 | 1, nil, CodeUnknownService, ""},
-		{0x0000_00ff, nil, CodeUnknownCommand, ""},
+		{chat | 3, nil, pier.CodeInternal, ""},
+		{chat | 4, nil, pier.CodeTimeout, ""},
+		{chat | 5, nil, pier.CodeTooLarge, ""},
+		{chat | 1, make([]byte, 5000), pier.CodeTooLarge, ""},
+		{2<<16 | 1, nil, pier.CodeUnavailable, ""},
+		{9<<16 | 1, nil, pier.CodeUnknownService, ""},
+		{0x0000_00ff, nil, pier.CodeUnknownCommand, ""},
 	}
 	for i, tc := range cases {
 		f, err := c.Call(moor.KindRequest, tc.command, uint32(i+1), tc.payload, nil)
@@ -103,38 +116,38 @@ func TestForwardErrors(t *testing.T) {
 func TestSetBackground(t *testing.T) {
 	h := newHarness(t, config.Limits{})
 	c := h.user("cy")
-	f, err := c.Call(moor.KindRequest, CommandSetBackground, 1, []byte{1}, nil)
+	f, err := c.Call(moor.KindRequest, pier.CommandSetBackground, 1, []byte{1}, nil)
 	if err != nil || f.Flags != 0 || len(f.Payload) != 0 {
 		t.Fatalf("response %+v, %v", f, err)
 	}
-	routes, _ := h.locator.Lookup(context.Background(), UserKey(app, "cy"))
+	routes, _ := h.locator.Lookup(context.Background(), pier.UserKey(app, "cy"))
 	if len(routes) != 1 || !routes[0].Background {
 		t.Fatalf("routes %+v", routes)
 	}
 	for _, p := range [][]byte{nil, {2}, {0, 0}} {
-		f, err := c.Call(moor.KindRequest, CommandSetBackground, 2, p, nil)
+		f, err := c.Call(moor.KindRequest, pier.CommandSetBackground, 2, p, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if code, _ := errorOf(t, f); code != CodeBadRequest {
+		if code, _ := errorOf(t, f); code != pier.CodeBadRequest {
 			t.Fatalf("payload %v: %s", p, code)
 		}
 	}
 	// Without an ID nothing is answered.
-	if err := c.Send(moor.Frame{Kind: moor.KindRequest, Command: CommandSetBackground, Payload: []byte{0}}); err != nil {
+	if err := c.Send(moor.Frame{Kind: moor.KindRequest, Command: pier.CommandSetBackground, Payload: []byte{0}}); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := c.Call(moor.KindRequest, chat|1, 3, nil, func(f moor.Frame) { t.Errorf("unexpected %+v", f) }); err != nil || f.Flags != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
-	routes, _ = h.locator.Lookup(context.Background(), UserKey(app, "cy"))
+	routes, _ = h.locator.Lookup(context.Background(), pier.UserKey(app, "cy"))
 	if routes[0].Background {
 		t.Fatal("still in the background")
 	}
 
 	// A failing locator still sets the flag on the node.
 	h.locator.fail.Store(true)
-	if f, err := c.Call(moor.KindRequest, CommandSetBackground, 4, []byte{1}, nil); err != nil || f.Flags != 0 {
+	if f, err := c.Call(moor.KindRequest, pier.CommandSetBackground, 4, []byte{1}, nil); err != nil || f.Flags != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
 }
@@ -144,8 +157,8 @@ func TestSetBackground(t *testing.T) {
 func TestSharedPool(t *testing.T) {
 	h := newHarness(t, config.Limits{})
 	k := h.keys
-	if UserKey(app, "ada") != "app-1:ada" {
-		t.Fatalf("key %q", UserKey(app, "ada"))
+	if pier.UserKey(app, "ada") != "app-1:ada" {
+		t.Fatalf("key %q", pier.UserKey(app, "ada"))
 	}
 	// The same device in both apps: neither replaces the other.
 	mine := h.connect(k.token("ada", app, time.Hour, device("sid-1", "dev-ada", "ios")))
@@ -155,10 +168,10 @@ func TestSharedPool(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		req := <-h.seen
-		if req.Headers[HeaderUser] != "ada" || req.Headers[HeaderApp] != name {
+		if req.Headers[pass.HeaderSubject] != "ada" || req.Headers[pass.HeaderApp] != name {
 			t.Fatalf("%s: headers %v", name, req.Headers)
 		}
-		routes, err := h.locator.Lookup(context.Background(), UserKey(name, "ada"))
+		routes, err := h.locator.Lookup(context.Background(), pier.UserKey(name, "ada"))
 		if err != nil || len(routes) != 1 {
 			t.Fatalf("%s: routes %+v, %v", name, routes, err)
 		}
@@ -169,7 +182,7 @@ func TestSharedPool(t *testing.T) {
 
 	// A push to one app's user reaches only that app's devices.
 	push := moor.Frame{Kind: moor.KindPush, Command: chat | 9, Payload: []byte("yours")}
-	if err := h.node.Router().Deliver(context.Background(), push, moor.Target{User: UserKey(app, "ada")}); err != nil {
+	if err := h.node.Router().Deliver(context.Background(), push, moor.Target{User: pier.UserKey(app, "ada")}); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := mine.Next(moor.KindPush); err != nil || string(f.Payload) != "yours" {
@@ -260,11 +273,11 @@ func TestAuth(t *testing.T) {
 	if _, err := web.Call(moor.KindRequest, chat|1, 1, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if req := <-h.seen; req.Headers[HeaderDevice] != "sid-web" || req.Headers[HeaderPlatform] != "" {
+	if req := <-h.seen; req.Headers[pass.HeaderDevice] != "sid-web" || req.Headers[pass.HeaderPlatform] != "" {
 		t.Fatalf("headers %v", req.Headers)
 	}
 
-	a := &Auth{Verifier: k.verifier(), Audience: []string{"elsewhere"}}
+	a := &Auth{Verifier: k.verifier(), Apps: []string{"elsewhere"}}
 	if _, err := a.Authenticate(context.Background(), moor.Handshake{Credentials: []byte(k.token("u", app, time.Hour, device("s", "", "")))}); !errors.Is(err, errNoAudience) {
 		t.Fatalf("other audience: %v", err)
 	}
@@ -284,7 +297,7 @@ func TestRefresh(t *testing.T) {
 		t.Fatalf("refresh %+v: %v, %v", f, expires, err)
 	}
 	for token, want := range map[string]string{
-		"garbage":                                CodeUnauthorized,
+		"garbage":                                pier.CodeUnauthorized,
 		k.token("fay", other, time.Hour, claims): "MOOR_IDENTITY_CHANGED",
 		k.token("fay", app, time.Hour, device("sid-x", "dev-fay", "android")): "MOOR_IDENTITY_CHANGED",
 	} {
@@ -325,8 +338,8 @@ func TestWebSocketCredentials(t *testing.T) {
 	if f, err := c.Call(moor.KindRequest, chat|1, 1, []byte("w"), nil); err != nil || string(f.Payload) != "echo:w" {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if req := <-h.seen; req.Headers[HeaderTransport] != "ws" {
-		t.Fatalf("transport %q", req.Headers[HeaderTransport])
+	if req := <-h.seen; req.Headers[pier.HeaderTransport] != "ws" {
+		t.Fatalf("transport %q", req.Headers[pier.HeaderTransport])
 	}
 	c.Close()
 
@@ -364,9 +377,6 @@ func TestErrorPayload(t *testing.T) {
 			t.Errorf("%v: %s, want %s", tc.err, got, tc.want)
 		}
 	}
-	if Service(0x0003_0004) != 3 || Method(0x0003_0004) != 4 {
-		t.Fatal("command split")
-	}
 }
 
 func TestDefaults(t *testing.T) {
@@ -374,9 +384,9 @@ func TestDefaults(t *testing.T) {
 	if g.o.Logger == nil || g.o.Metrics == nil {
 		t.Fatal("defaults not set")
 	}
-	w := NewWebhooks(&kicks{}, nil, nil, nil, nil)
-	if w.logger == nil || w.client == nil || w.metrics == nil {
-		t.Fatal("webhook defaults not set")
+	k := NewKicks(&kicks{}, nil, nil, nil)
+	if k.logger == nil || k.metrics == nil || NewWebhooks(k, nil).logger == nil {
+		t.Fatal("kick defaults not set")
 	}
 	for p, want := range map[string]string{"": "unknown", "ios": "ios", "toaster": "other"} {
 		if got := platformLabel(p); got != want {
@@ -393,4 +403,58 @@ func TestDefaults(t *testing.T) {
 	} {
 		m.Observe(e)
 	}
+}
+
+// TestSignedIdentity forwards the identity signed with the identity secret,
+// as backends check it with seal/pass or ward's SDK, and switches secrets on
+// Apply.
+func TestSignedIdentity(t *testing.T) {
+	h := newHarness(t, config.Limits{})
+	secret := bytes.Repeat([]byte{7}, 48)
+	path := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(secret)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	services := []config.Service{{ID: 1, Name: "chat"}}
+	if err := h.gw.Apply(&config.Config{Services: services, Auth: config.Auth{Identity: config.Identity{SecretFile: path}}}); err != nil {
+		t.Fatal(err)
+	}
+	c := h.user("hal")
+	if _, err := c.Call(moor.KindRequest, chat|1, 1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	req := <-h.seen
+	verifier, err := pass.NewVerifier(pass.VerifierConfig{Secrets: [][]byte{secret}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := verifier.Read(pass.MapCarrier(req.Headers))
+	if err != nil || who.Subject != "hal" || who.App != app || who.Session != "sid-hal" || who.Device != "dev-hal" || who.Platform != "ios" {
+		t.Fatalf("identity %+v, %v", who, err)
+	}
+
+	// A file that cannot be read keeps the previous secret.
+	if err := h.gw.Apply(&config.Config{Services: services, Auth: config.Auth{Identity: config.Identity{SecretFile: path + ".missing"}}}); err == nil {
+		t.Fatal("missing secret file applied")
+	}
+	for _, id := range []config.Identity{{Secret: "c2hvcnQ="}, {SecretFile: writeFile(t, "  \n")}} {
+		if err := h.gw.Apply(&config.Config{Services: services, Auth: config.Auth{Identity: id}}); err == nil {
+			t.Fatalf("identity %+v applied", id)
+		}
+	}
+	if h.gw.table.Load().signer == nil {
+		t.Fatal("secret dropped")
+	}
+	if err := writeIdentity(map[string]string{}, map[string]string{pass.HeaderSubject: "a\nb"}, h.gw.table.Load().signer); err == nil {
+		t.Fatal("an identity that does not read back was signed")
+	}
+}
+
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

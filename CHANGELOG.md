@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-15
+
+### Changed
+
+- **Breaking for backends:** forwarded requests carry the caller in [seal/pass](https://github.com/luminyra/seal/tree/main/pass)'s `Identity-*` headers (`Identity-Subject`, `Identity-App`, `Identity-Session`, `Identity-Device`, `Identity-Platform` and the token's roles, organization and scopes), the same ones quay signs over HTTP, in place of `Pier-User`, `Pier-App`, `Pier-Session`, `Pier-Device` and `Pier-Platform`. With the new `auth.identity.secret` or `secret_file` (base64 of at least 32 bytes) pier signs them, and backends check them with ward's SDK, `Verifier.ReadIdentity`, given the same value in `gateway_secrets`. `Pier-Command`, `Pier-Method`, `Pier-Request-Id`, `Pier-Node` and `Pier-Transport` stay.
+- **Breaking:** tokens are checked by [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk): only access tokens (`typ` `at+jwt`) of the issuer pass. `auth.audience` is `auth.apps`; `auth.algorithms` is gone, as the SDK accepts ward's; `auth.jwks_url` is optional, defaulting to `<issuer>/.well-known/jwks.json`, and `auth.issuer` must be ward's URL.
+- **Breaking:** `webhook` moved to `ward.webhook`; its `secrets` take webhooks of every app and the new `app_secrets` (`{<app>: [whsec_…]}`) each app's own, whose events never reach another app's connections. Webhooks are verified by ward's SDK.
+- **Breaking:** `webhook.forward_url` and `forward_timeout` are gone: pier no longer relays ward's webhooks to a backend. Give the backend a webhook of its own in ward, or consume ward's events from NATS.
+- **Breaking for dashboards:** `pier_webhooks_total` lost its `event` label; `pier_kicks_total` counts kicks from NATS and webhooks alike.
+- pier is wired with [ioc](https://github.com/luminyra/ioc): resources close in reverse order on shutdown.
+
+### Added
+
+- ward's events from NATS: pier's nodes share one durable consumer (`ward.events.group`, default `pier`) of ward's `WARD_EVENTS` stream (`ward.events.stream`, `ward.events.subject_prefix`), and close the connections of ended sessions and of deleted or disabled users, as webhooks did. pier starts without the stream and consumes it once ward has created it; `ward.events.disabled` turns this off.
+- [`github.com/luminyra/pier/api`](api), which backends import for commands, headers, user keys, error codes and close reasons.
+
+### Dependencies
+
+- Requires ward `sdk` v0.4.1, pier `api` v0.1.0, seal v0.4.0, ioc v0.2.0 and srv v0.5.0.
+
 ## [api 0.1.0] - 2026-12-15
 
 ### Added

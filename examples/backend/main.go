@@ -22,21 +22,23 @@ import (
 	"github.com/luminyra/errs"
 	"github.com/luminyra/moor"
 	moornats "github.com/luminyra/moor/nats"
+	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/pass"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-const (
-	commandSend    = 1<<16 | 1      // service 1, method 1: the client sends text
-	commandMessage = 1<<16 | 0x8001 // pushed to the sender's devices
+var (
+	commandSend    = pier.Command(1, 1)      // service 1, method 1: the client sends text
+	commandMessage = pier.Command(1, 0x8001) // pushed to the sender's devices
 )
 
 func main() {
 	natsURL := flag.String("nats", "nats://127.0.0.1:4222", "NATS server")
 	listen := flag.String("listen", ":9000", "address of the JWKS and the token endpoint")
 	issuer := flag.String("issuer", "https://ward.example", "iss of the tokens, pier's auth.issuer")
-	app := flag.String("app", "demo", "aud of the tokens, in pier's auth.audience")
+	app := flag.String("app", "demo", "aud of the tokens, in pier's auth.apps")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -91,17 +93,17 @@ func run(ctx context.Context, natsURL, listen, issuer, app string) error {
 	}
 	// The same bucket and push prefix as pier's routes.bucket and
 	// nats.push_prefix.
-	locator, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: "moor_routes"})
+	locator, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: pier.DefaultRoutesBucket})
 	if err != nil {
 		return err
 	}
-	direct, err := dovenats.NewDirect(dovenats.DirectConfig{Conn: conn, Prefix: "im.push"})
+	direct, err := dovenats.NewDirect(dovenats.DirectConfig{Conn: conn, Prefix: pier.DefaultPushPrefix})
 	if err != nil {
 		return err
 	}
 	router := &moor.Router{Locator: locator, Publisher: direct}
 
-	exchange, err := dovenats.NewExchange(dovenats.ExchangeConfig{Conn: conn, Prefix: "im.rpc"})
+	exchange, err := dovenats.NewExchange(dovenats.ExchangeConfig{Conn: conn, Prefix: pier.DefaultRPCPrefix})
 	if err != nil {
 		return err
 	}
@@ -110,16 +112,22 @@ func run(ctx context.Context, natsURL, listen, issuer, app string) error {
 		return err
 	}
 	responder := dove.NewResponder(calls, func(ctx context.Context, req dove.Message) (dove.Message, error) {
-		user, app := req.Headers["Pier-User"], req.Headers["Pier-App"]
-		if req.Headers["Pier-Command"] != fmt.Sprint(commandSend) {
+		// pier forwards the caller in Identity-* headers. This example's pier
+		// signs nothing; a deployment gives pier auth.identity.secret and
+		// reads them with ward's SDK, verifier.ReadIdentity.
+		who, err := pass.Read(pass.MapCarrier(req.Headers))
+		if err != nil || who.Subject == "" {
+			return dove.Message{}, errs.New("no caller", errs.Code.Attr("UNAUTHENTICATED"))
+		}
+		if r, err := pier.ReadRequest(req.Headers); err != nil || r.Command != commandSend {
 			return dove.Message{}, errs.New("unknown command", errs.Code.Attr("UNIMPLEMENTED"))
 		}
 		if len(req.Payload) == 0 {
 			return dove.Message{}, errs.New("empty message", errs.Code.Attr("INVALID_ARGUMENT"), errs.Public.Attr("Write something first."))
 		}
-		frame := moor.Frame{Kind: moor.KindPush, Command: commandMessage, Payload: fmt.Appendf(nil, "%s: %s", user, req.Payload)}
+		frame := moor.Frame{Kind: moor.KindPush, Command: commandMessage, Payload: fmt.Appendf(nil, "%s: %s", who.Subject, req.Payload)}
 		// pier keys connections by app and user, "<app>:<user>".
-		if err := router.Deliver(ctx, frame, moor.Target{User: app + ":" + user}); err != nil {
+		if err := router.Deliver(ctx, frame, moor.Target{User: pier.UserKey(who.App, who.Subject)}); err != nil {
 			log.Printf("push: %v", err)
 		}
 		return dove.Message{Payload: []byte("sent")}, nil

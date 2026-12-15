@@ -9,7 +9,9 @@ listen:
 
 auth:
   issuer: https://ward.example
-  audience: [demo]
+  apps: [demo]
+  # The example backend serves the keys; ward serves them at
+  # <issuer>/.well-known/jwks.json, which needs no jwks_url.
   jwks_url: http://127.0.0.1:9000/.well-known/jwks.json
   jwks:
     allow_http: true # the example backend serves plain HTTP
@@ -22,6 +24,11 @@ services:
     name: chat
     subject: chat
     timeout: 5s
+
+# No ward publishes events here.
+ward:
+  events:
+    disabled: true
 
 limits:
   rate: 20

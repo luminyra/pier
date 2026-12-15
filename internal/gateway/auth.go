@@ -2,45 +2,35 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 
 	"github.com/luminyra/moor"
+	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/pass"
+	ward "github.com/luminyra/ward/sdk"
 )
 
-// Identity.Attrs keys of a connection.
-const (
-	// AttrApp is the app ID that the token was issued for, its aud claim.
-	AttrApp = "app"
-	// AttrUser is the user ID, the token's sub claim, as backends see it
-	// in the Pier-User header.
-	AttrUser = "user"
-)
-
-// UserKey is the Identity.User of a connection: the app and the user,
-// "<app>:<user>". ward lets several apps share one pool of users, so the
-// same user signs in to each of them; keying connections and routes by the
-// app as well keeps one app's pushes, kicks and devices away from another's.
-// Backends target UserKey(app, user) to push to or kick a user's devices.
-// An app ID holds no ':', so the first one ends it.
-func UserKey(app, user string) string { return app + ":" + user }
-
-// TokenVerifier checks an access token, as *seal.Verifier does.
-type TokenVerifier interface {
-	Verify(ctx context.Context, token string) (*seal.Claims, error)
+// Authenticator checks a Bearer authorization value and returns a context
+// that carries who it is of, for ward.FromContext, and the token's claims,
+// for seal.FromContext, as *ward.Verifier does.
+type Authenticator interface {
+	Authenticate(ctx context.Context, authorization string) (context.Context, error)
 }
 
 // Auth establishes the identity of a connection from a ward access token:
 // the payload of an Auth or Refresh frame, or, for a WebSocket upgrade, an
 // Authorization bearer header or a query parameter.
+//
+// The connection's moor identity is keyed by app and user (pier.UserKey);
+// its Attrs are the Identity-* headers of seal/pass, unsigned, which the
+// gateway writes, signed, into every request it forwards.
 type Auth struct {
-	Verifier TokenVerifier
-	// Audience lists the accepted app IDs; the first that the token names
-	// becomes the identity's app.
-	Audience []string
+	Verifier Authenticator
+	// Apps lists the accepted app IDs.
+	Apps []string
 	// QueryParameter names the query parameter of a WebSocket upgrade that
 	// may carry the token. Empty reads none.
 	QueryParameter string
@@ -49,8 +39,7 @@ type Auth struct {
 var (
 	errNoToken    = errors.New("pier: no access token")
 	errNoDevice   = errors.New("pier: the token names no session or device")
-	errBadClaims  = errors.New("pier: malformed device_id, sid or platform claim")
-	errNoAudience = errors.New("pier: the token names none of the accepted apps")
+	errNoAudience = errors.New("pier: the token is for none of the accepted apps")
 )
 
 // Authenticate implements moor.Authenticator.
@@ -70,52 +59,41 @@ func (a *Auth) Authenticate(ctx context.Context, h moor.Handshake) (moor.Identit
 	if token == "" {
 		return moor.Identity{}, authError(errNoToken)
 	}
-	claims, err := a.Verifier.Verify(ctx, token)
+	verified, err := a.Verifier.Authenticate(ctx, "Bearer "+token)
 	if err != nil {
 		return moor.Identity{}, authError(err)
 	}
-	id, err := a.identity(claims)
-	if err != nil {
-		return moor.Identity{}, authError(err)
+	who, ok := ward.FromContext(verified)
+	claims, _ := seal.FromContext(verified)
+	if !ok || claims == nil {
+		return moor.Identity{}, authError(seal.ErrUnauthenticated)
 	}
 	// On a refresh moor compares the user, which names the app, the
 	// device, platform and session.
-	return id, nil
+	return a.identity(who, claims)
 }
 
-// identity maps ward's claims: the app and sub make the user (UserKey), sid
-// the session, device_id
-// the device, or the session when the client named no device, as browsers
-// do, and platform the platform, empty when the client named none.
-func (a *Auth) identity(c *seal.Claims) (moor.Identity, error) {
-	var session, device, platform string
-	for name, field := range map[string]*string{"sid": &session, "device_id": &device, "platform": &platform} {
-		if raw, ok := c.Raw[name]; ok && json.Unmarshal(raw, field) != nil {
-			return moor.Identity{}, errBadClaims
-		}
+// identity maps ward's identity: the app and user make moor's user, the
+// session its session, and the device, which is the session for a client
+// that named none, as browsers do, its device.
+func (a *Auth) identity(who ward.Identity, claims *seal.Claims) (moor.Identity, error) {
+	if !slices.Contains(a.Apps, who.AppID) {
+		return moor.Identity{}, authError(errNoAudience)
 	}
-	if device == "" {
-		device = session
+	if who.DeviceID == "" {
+		return moor.Identity{}, authError(errNoDevice)
 	}
-	if device == "" {
-		return moor.Identity{}, errNoDevice
-	}
-	app := ""
-	for _, aud := range c.Audience {
-		if slices.Contains(a.Audience, aud) {
-			app = aud
-			break
-		}
-	}
-	if app == "" {
-		return moor.Identity{}, errNoAudience
+	who.AuthMethod = "jwt"
+	attrs := map[string]string{}
+	if err := pass.Write(pass.MapCarrier(attrs), who.Pass()); err != nil {
+		return moor.Identity{}, authError(err)
 	}
 	return moor.Identity{
-		User:     UserKey(app, c.Subject),
-		Device:   device,
-		Session:  session,
-		Platform: platform,
-		Expires:  c.ExpiresAt,
-		Attrs:    map[string]string{AttrApp: app, AttrUser: c.Subject},
+		User:     pier.UserKey(who.AppID, who.UserID),
+		Device:   who.DeviceID,
+		Session:  who.SessionID,
+		Platform: who.Platform,
+		Expires:  claims.ExpiresAt,
+		Attrs:    attrs,
 	}, nil
 }

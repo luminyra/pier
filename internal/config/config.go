@@ -19,9 +19,9 @@ import (
 	"github.com/luminyra/srv"
 )
 
-// Config is the whole configuration. Sections tagged reload:"restart" keep
-// their value until the next start; services, limits and the webhook
-// secrets and forwarding apply on reload.
+// Config is the whole configuration. Fields tagged reload:"restart" keep
+// their value until the next start; services, limits, the identity secret
+// and the webhook secrets apply on reload.
 type Config struct {
 	// Node identifies this node in routes and names its push inbox. Empty
 	// takes POD_NAME, then the host name, with every character that a NATS
@@ -29,14 +29,14 @@ type Config struct {
 	Node        string           `yaml:"node" env:"NODE" reload:"restart"`
 	Listen      Listen           `yaml:"listen" env:"LISTEN" reload:"restart"`
 	TLS         *mint.Config     `yaml:"tls" reload:"restart"`
-	Auth        Auth             `yaml:"auth" env:"AUTH" reload:"restart"`
+	Auth        Auth             `yaml:"auth" env:"AUTH"`
 	NATS        NATS             `yaml:"nats" env:"NATS" reload:"restart"`
 	Routes      Routes           `yaml:"routes" env:"ROUTES" reload:"restart"`
 	Connections Connections      `yaml:"connections" env:"CONNECTIONS" reload:"restart"`
 	Drain       Drain            `yaml:"drain" env:"DRAIN" reload:"restart"`
 	Services    []Service        `yaml:"services"`
 	Limits      Limits           `yaml:"limits" env:"LIMITS"`
-	Webhook     Webhook          `yaml:"webhook" env:"WEBHOOK"`
+	Ward        Ward             `yaml:"ward" env:"WARD"`
 	Admin       Admin            `yaml:"admin" env:"ADMIN" reload:"restart"`
 	Log         sl.Config        `yaml:"log" env:"LOG" reload:"restart"`
 	Telemetry   telemetry.Config `yaml:"telemetry" env:"TELEMETRY" reload:"restart"`
@@ -56,22 +56,39 @@ type Listen struct {
 	AllowedOrigins []string `yaml:"allowed_origins" env:"ALLOWED_ORIGINS"`
 }
 
-// Auth verifies the access tokens of ward, or of any issuer of JWTs with
-// the same claims, against a JWKS.
+// Auth verifies ward's access tokens with ward's SDK, and signs the identity
+// that pier forwards.
 type Auth struct {
-	// Issuer is the iss claim, ward's issuer setting.
-	Issuer string `yaml:"issuer" env:"ISSUER" required:"true"`
-	// Audience lists the app IDs whose tokens are accepted.
-	Audience []string `yaml:"audience" env:"AUDIENCE" required:"true"`
-	// JWKSURL serves the keys, such as https://auth.example.com/.well-known/jwks.json.
-	JWKSURL    string          `yaml:"jwks_url" env:"JWKS_URL" required:"true"`
-	JWKS       seal.JWKSConfig `yaml:"jwks" env:"JWKS"`
-	Algorithms []string        `yaml:"algorithms" env:"ALGORITHMS"`
-	Leeway     time.Duration   `yaml:"leeway" env:"LEEWAY" default:"30s"`
+	// Issuer is ward's issuer setting, its public URL and the tokens' iss.
+	Issuer string `yaml:"issuer" env:"ISSUER" required:"true" reload:"restart"`
+	// Apps lists the IDs of the apps whose tokens are accepted, their aud.
+	Apps []string `yaml:"apps" env:"APPS" required:"true" reload:"restart"`
+	// JWKSURL fetches ward's keys from another address than
+	// <issuer>/.well-known/jwks.json, such as ward's address inside the
+	// cluster. Empty uses the issuer's.
+	JWKSURL string          `yaml:"jwks_url" env:"JWKS_URL" reload:"restart"`
+	JWKS    seal.JWKSConfig `yaml:"jwks" env:"JWKS" reload:"restart"`
+	Leeway  time.Duration   `yaml:"leeway" env:"LEEWAY" default:"30s" reload:"restart"`
 	// QueryParameter names the URL query parameter that may carry the token
 	// of a WebSocket upgrade, for browsers, which cannot set headers.
 	// "-" turns it off.
-	QueryParameter string `yaml:"query_parameter" env:"QUERY_PARAMETER" default:"access_token"`
+	QueryParameter string `yaml:"query_parameter" env:"QUERY_PARAMETER" default:"access_token" reload:"restart"`
+	// Identity signs the Identity-* headers of forwarded requests.
+	Identity Identity `yaml:"identity" env:"IDENTITY"`
+}
+
+// Identity signs the Identity-* headers that pier sends to backends, which
+// check them with seal/pass, such as with the ward SDK's ReadIdentity.
+// Without a secret the headers go unsigned, which is safe only where nothing
+// but pier can publish on the request subjects.
+type Identity struct {
+	// Secret is shared with the backends: base64 of at least 32 bytes, as
+	// the ward SDK's gateway_secrets take it. To rotate it, have the
+	// backends accept the old and the new one, switch pier to the new
+	// one, then drop the old one.
+	Secret string `yaml:"secret" env:"SECRET" secret:"true"`
+	// SecretFile holds the secret instead, read again on every reload.
+	SecretFile string `yaml:"secret_file" env:"SECRET_FILE"`
 }
 
 // NATS is the connection to the NATS cluster that carries requests, pushes
@@ -143,20 +160,40 @@ type Limits struct {
 	MaxSessions int `yaml:"max_sessions" env:"MAX_SESSIONS" default:"1000000"`
 }
 
-// Webhook receives ward's webhooks on a listener of its own.
+// Ward is how pier hears of ward's events: from NATS JetStream, where ward
+// publishes them, or from webhooks, or both.
+type Ward struct {
+	Events  Events  `yaml:"events" env:"EVENTS" reload:"restart"`
+	Webhook Webhook `yaml:"webhook" env:"WEBHOOK"`
+}
+
+// Events consumes the events that ward publishes to JetStream, with its
+// nats setting, on pier's NATS connection.
+type Events struct {
+	// Disabled stops consuming them, such as where ward publishes none.
+	Disabled bool `yaml:"disabled" env:"DISABLED"`
+	// Stream is ward's stream.
+	Stream string `yaml:"stream" env:"STREAM" default:"WARD_EVENTS"`
+	// SubjectPrefix is ward's nats.subject_prefix.
+	SubjectPrefix string `yaml:"subject_prefix" env:"SUBJECT_PREFIX" default:"ward.events"`
+	// Group names the durable consumer that pier's nodes share, so that one
+	// of them acts on each event.
+	Group string `yaml:"group" env:"GROUP" default:"pier"`
+}
+
+// Webhook receives ward's webhooks on a listener of its own, for a ward that
+// does not publish to NATS.
 type Webhook struct {
 	// Address is the listener, such as :8080. Empty turns webhooks off.
 	Address string `yaml:"address" env:"ADDRESS" reload:"restart"`
 	// Path is where ward posts.
 	Path string `yaml:"path" env:"PATH" default:"/hooks/ward" reload:"restart"`
-	// Secrets verify the signatures, as ward showed them (whsec_...). List
-	// the new one first while rotating; any one may match.
+	// Secrets verify the webhooks of every app, as ward showed them
+	// (whsec_...): those of a webhook that takes several apps' events. List
+	// the new one too while rotating.
 	Secrets []string `yaml:"secrets" env:"SECRETS" secret:"true"`
-	// ForwardURL receives every verified webhook as it came, so that the
-	// app's backend hears of changes through the app's one webhook URL.
-	ForwardURL string `yaml:"forward_url" env:"FORWARD_URL"`
-	// ForwardTimeout bounds the forwarded request; ward waits 10 seconds.
-	ForwardTimeout time.Duration `yaml:"forward_timeout" env:"FORWARD_TIMEOUT" default:"8s"`
+	// AppSecrets verify the webhooks of one app each, by app ID.
+	AppSecrets map[string][]string `yaml:"app_secrets" secret:"true"`
 }
 
 // Admin is the listener of probes, metrics and status.

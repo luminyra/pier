@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/moor"
 	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/telemetry"
+	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/pier/internal/testclient"
 	"github.com/luminyra/seal"
@@ -146,7 +147,7 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	}
 	h.node = &moor.Server{
 		ListenTCP: "127.0.0.1:0", ListenWS: "127.0.0.1:0",
-		Auth:         &Auth{Verifier: h.keys.verifier(), Audience: []string{app, other}, QueryParameter: "access_token"},
+		Auth:         &Auth{Verifier: h.keys.verifier(), Apps: []string{app, other}, QueryParameter: "access_token"},
 		Handler:      h.gw.Handle,
 		ErrorPayload: ErrorPayload,
 		Observe:      metrics.Observe,
@@ -167,7 +168,7 @@ func (h *harness) answer(ctx context.Context, req dove.Message) (dove.Message, e
 	case h.seen <- req:
 	default:
 	}
-	switch req.Headers[HeaderMethod] {
+	switch req.Headers[pier.HeaderMethod] {
 	case "1":
 		return dove.Message{Payload: append([]byte("echo:"), req.Payload...)}, nil
 	case "2":

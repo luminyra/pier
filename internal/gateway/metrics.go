@@ -60,9 +60,9 @@ func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.
 		metric.WithDescription("Duration of client requests by service and result code."),
 		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10))
 	m.kicks, _ = meter.Int64Counter("pier.kicks",
-		metric.WithDescription("Kicks that ward's webhooks caused, by event type."))
+		metric.WithDescription("Kicks that ward's events caused, by event type."))
 	m.webhooks, _ = meter.Int64Counter("pier.webhooks",
-		metric.WithDescription("Webhooks received, by event type and HTTP status answered."))
+		metric.WithDescription("Webhooks received from ward, by HTTP status answered."))
 	return m
 }
 
@@ -104,6 +104,6 @@ func (m *Metrics) kick(ctx context.Context, event string) {
 	m.kicks.Add(ctx, 1, metric.WithAttributes(attribute.String("event", event)))
 }
 
-func (m *Metrics) webhook(ctx context.Context, event string, status int) {
-	m.webhooks.Add(ctx, 1, metric.WithAttributes(attribute.String("event", event), attribute.Int("status", status)))
+func (m *Metrics) webhook(ctx context.Context, status int) {
+	m.webhooks.Add(ctx, 1, metric.WithAttributes(attribute.Int("status", status)))
 }

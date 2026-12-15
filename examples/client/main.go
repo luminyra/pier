@@ -16,9 +16,10 @@ import (
 	"time"
 
 	"github.com/luminyra/moor"
+	pier "github.com/luminyra/pier/api"
 )
 
-const commandSend = 1<<16 | 1
+var commandSend = pier.Command(1, 1) // service 1, method 1
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7000", "pier's TCP address")

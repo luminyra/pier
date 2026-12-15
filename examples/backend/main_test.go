@@ -42,7 +42,7 @@ func TestQuickStart(t *testing.T) {
 	go func() { backend <- run(ctx, ns.ClientURL(), listen, "https://ward.example", "demo") }()
 
 	path := filepath.Join(t.TempDir(), "pier.yaml")
-	config := fmt.Sprintf("listen: {tcp: 127.0.0.1:0, ws: ''}\nadmin: {disabled: true}\nauth: {issuer: https://ward.example, audience: [demo], jwks_url: 'http://%s/.well-known/jwks.json'}\nnats: {url: %q}\nservices: [{id: 1, name: chat}]\n", listen, ns.ClientURL())
+	config := fmt.Sprintf("listen: {tcp: 127.0.0.1:0, ws: ''}\nadmin: {disabled: true}\nauth: {issuer: https://ward.example, apps: [demo], jwks_url: 'http://%s/.well-known/jwks.json'}\nward: {events: {disabled: true}}\nnats: {url: %q}\nservices: [{id: 1, name: chat}]\n", listen, ns.ClientURL())
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

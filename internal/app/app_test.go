@@ -16,8 +16,10 @@ import (
 
 	"github.com/luminyra/mint"
 	"github.com/luminyra/moor"
+	pierapi "github.com/luminyra/pier/api"
 	"github.com/luminyra/pier/internal/app"
 	"github.com/luminyra/pier/internal/testclient"
+	"github.com/luminyra/ward/event"
 )
 
 func run(t *testing.T, config string, env map[string]string) error {
@@ -35,7 +37,7 @@ func run(t *testing.T, config string, env map[string]string) error {
 
 func TestRunFailures(t *testing.T) {
 	w := startWard(t)
-	base := fmt.Sprintf("auth: {issuer: %s, audience: [%s], jwks_url: %q}\nadmin: {disabled: true}\nlisten: {tcp: 127.0.0.1:0, ws: ''}\n", issuer, appID, w.url)
+	base := fmt.Sprintf("auth: {issuer: %s, apps: [%s], jwks_url: %q}\nadmin: {disabled: true}\nlisten: {tcp: 127.0.0.1:0, ws: ''}\n", issuer, appID, w.url)
 	for name, tc := range map[string]struct {
 		config string
 		want   string
@@ -96,7 +98,7 @@ func TestTLSAndOrigins(t *testing.T) {
 node: node-tls
 listen: {tcp: 127.0.0.1:0, ws: 127.0.0.1:0, allowed_origins: ["*"]}
 tls: {cert_file: %s, key_file: %s}
-auth: {issuer: %s, audience: [%s], jwks_url: %q, query_parameter: "-"}
+auth: {issuer: %s, apps: [%s], jwks_url: %q, query_parameter: "-"}
 nats: {url: %q}
 admin: {address: 127.0.0.1:0, allow_remote: true}
 `, cert, key, issuer, appID, w.url, natsURL))
@@ -138,7 +140,7 @@ func TestStatusLoopbackOnly(t *testing.T) {
 	w := startWard(t)
 	p := startPier(t, fmt.Sprintf(`
 listen: {tcp: 127.0.0.1:0, ws: ''}
-auth: {issuer: %s, audience: [%s], jwks_url: %q}
+auth: {issuer: %s, apps: [%s], jwks_url: %q}
 nats: {url: %q}
 admin: {address: 127.0.0.1:0}
 `, issuer, appID, w.url, natsURL))
@@ -166,7 +168,7 @@ func TestReload(t *testing.T) {
 	w := startWard(t)
 	config := fmt.Sprintf(`
 listen: {tcp: 127.0.0.1:0, ws: ''}
-auth: {issuer: %s, audience: [%s], jwks_url: %q}
+auth: {issuer: %s, apps: [%s], jwks_url: %q}
 nats: {url: %q}
 admin: {address: 127.0.0.1:0}
 `, issuer, appID, w.url, natsURL)
@@ -196,5 +198,36 @@ admin: {address: 127.0.0.1:0}
 	waitFor(func() bool { return strings.Contains(p.log.String(), "needs a restart") })
 	if _, body := get(t, status); strings.Contains(body, "rooms") {
 		t.Fatalf("services kept after reload: %s", body)
+	}
+}
+
+// TestEventsWaitForStream starts pier before ward has created its stream:
+// pier consumes ward's events once the stream exists.
+func TestEventsWaitForStream(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	p := startPier(t, fmt.Sprintf(`
+listen: {tcp: 127.0.0.1:0, ws: ''}
+auth: {issuer: %s, apps: [%s], jwks_url: %q}
+nats: {url: %q}
+admin: {disabled: true}
+ward: {events: {group: pier-test}}
+`, issuer, appID, w.url, natsURL))
+	waitLog(t, p.log, "trying again")
+	publish := wardStream(t, natsURL)
+	waitLog(t, p.log, "consuming ward's events")
+
+	phone, err := testclient.TCP(p.addrs["tcp"].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer phone.Close()
+	if err := phone.Auth(w.token("bo", "sid-b", "dev-b", "android", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	publish("evt_9", event.UserUpdated, event.UserData{AppID: appID, User: event.User{UserID: "bo", Disabled: true}})
+	f, err := phone.Next(moor.KindClose)
+	if reason, _ := moor.ParseClose(f.Payload); err != nil || reason != moor.Reason(pierapi.ReasonUserDisabled) {
+		t.Fatalf("disabled: %d %v", reason, err)
 	}
 }

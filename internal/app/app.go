@@ -1,10 +1,10 @@
-// Package app runs pier: it loads the configuration, connects to NATS, serves
-// clients, webhooks and the admin address, reloads and shuts down.
+// Package app runs pier: it loads the configuration, assembles pier's parts
+// in an ioc container, and runs them with srv: the client listeners, the
+// admin address, ward's events and webhooks, reloads and shutdown.
 package app
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,19 +23,13 @@ import (
 
 	"github.com/luminyra/conf"
 	"github.com/luminyra/conf/consul"
-	dovenats "github.com/luminyra/dove/nats"
-	"github.com/luminyra/mint"
+	"github.com/luminyra/ioc"
 	"github.com/luminyra/moor"
-	moornats "github.com/luminyra/moor/nats"
-	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/pier/internal/config"
-	"github.com/luminyra/pier/internal/gateway"
-	"github.com/luminyra/seal"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	natsgo "github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 )
 
 // Options are the parts of Run that a test or a main function chooses.
@@ -87,175 +81,24 @@ func Run(ctx context.Context, args []string, o Options) error {
 		}
 		return srv.UsageError(err)
 	}
-	cfg := live.Get()
-	logger := sl.New(out, cfg.Log, telemetry.LogMiddleware())
+	logger := sl.New(out, live.Get().Log, telemetry.LogMiddleware())
 	slog.SetDefault(logger)
 
-	tc := cfg.Telemetry
-	tc.Prometheus = tc.Prometheus || !cfg.Admin.Disabled
-	ins, err := telemetry.Setup(ctx, tc, telemetry.WithService("pier", o.Version), telemetry.WithErrorLogger(logger))
-	if err != nil {
-		return fmt.Errorf("telemetry: %w", err)
-	}
+	c := ioc.New()
+	register(c, wiring{options: o, live: live, base: logger})
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// What fails to close is reported without failing the run.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := ins.Shutdown(ctx); err != nil {
-			logger.Warn("telemetry not flushed", slog.Any("error", err))
+		if err := c.Close(ctx); err != nil {
+			logger.Warn("not every resource closed cleanly", slog.Any("error", err))
 		}
 	}()
-	// With telemetry.otlp_logs, records also go to the collector. The
-	// error logger above stays as it was, so failed exports are not exported.
-	logger = slog.New(ins.LogHandler(logger.Handler()))
-	slog.SetDefault(logger)
-
-	nodeID := cfg.NodeID(o.Lookup, nil)
-	logger = logger.With(slog.String("node", nodeID))
-	verifier, err := seal.NewVerifier(seal.VerifierConfig{
-		Issuer: cfg.Auth.Issuer, Audience: cfg.Auth.Audience, Algorithms: cfg.Auth.Algorithms,
-		Leeway: cfg.Auth.Leeway, Keys: seal.JWKS(cfg.Auth.JWKSURL, cfg.Auth.JWKS),
-	})
+	s, err := c.Resolve[*Service]()
 	if err != nil {
-		return srv.UsageError(fmt.Errorf("auth: %w", err))
+		return err
 	}
-	var tlsConfig *tls.Config
-	var certificates *mint.Store
-	if cfg.TLS != nil {
-		files := *cfg.TLS
-		files.Logger = logger
-		if certificates, err = mint.New(files); err != nil {
-			return srv.UsageError(fmt.Errorf("tls: %w", err))
-		}
-		// WebSocket upgrades need HTTP/1.1.
-		if tlsConfig, err = mint.ServerTLS(mint.ServerOptions{Certificates: certificates, Base: &tls.Config{NextProtos: []string{"http/1.1"}}}); err != nil {
-			return srv.UsageError(fmt.Errorf("tls: %w", err))
-		}
-	}
-
-	nc, err := connect(cfg.NATS, nodeID, logger)
-	if err != nil {
-		return fmt.Errorf("nats: %w", err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		return fmt.Errorf("nats: %w", err)
-	}
-	locator, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: cfg.Routes.Bucket, Replicas: cfg.Routes.Replicas})
-	if err != nil {
-		return fmt.Errorf("routes: %w", err)
-	}
-	direct, err := dovenats.NewDirect(dovenats.DirectConfig{Conn: nc, Prefix: cfg.NATS.PushPrefix})
-	if err != nil {
-		return fmt.Errorf("push: %w", err)
-	}
-	defer direct.Close()
-	exchange, err := dovenats.NewExchange(dovenats.ExchangeConfig{Conn: nc, Prefix: cfg.NATS.RPCPrefix})
-	if err != nil {
-		return fmt.Errorf("rpc: %w", err)
-	}
-	defer exchange.Close()
-
-	node := &moor.Server{
-		Auth:           &gateway.Auth{Verifier: verifier, Audience: cfg.Auth.Audience, QueryParameter: queryParameter(cfg.Auth.QueryParameter)},
-		ListenTCP:      cfg.Listen.TCP,
-		ListenWS:       cfg.Listen.WS,
-		TLSConfig:      tlsConfig,
-		CheckOrigin:    checkOrigin(cfg.Listen.AllowedOrigins),
-		Node:           nodeID,
-		Locator:        locator,
-		Broker:         direct,
-		RouteTTL:       cfg.Routes.TTL,
-		IdleTimeout:    cfg.Connections.IdleTimeout,
-		AuthTimeout:    cfg.Connections.AuthTimeout,
-		WriteTimeout:   cfg.Connections.WriteTimeout,
-		HandlerTimeout: cfg.Connections.HandlerTimeout,
-		MaxFrameBytes:  cfg.Connections.MaxFrameBytes,
-		QueueSize:      cfg.Connections.QueueSize,
-		MaxConcurrency: cfg.Connections.MaxConcurrency,
-		DrainRate:      cfg.Drain.Rate,
-		DrainHint:      cfg.Drain.Hint,
-		ErrorPayload:   gateway.ErrorPayload,
-		Logger:         logger,
-	}
-	metrics := gateway.NewMetrics(ins.MeterProvider(), logger, node.Stats)
-	node.Observe = metrics.Observe
-	gw := gateway.New(gateway.Options{
-		Node: nodeID, Requester: oteldove.Requester(ins, exchange), Metrics: metrics, Logger: logger,
-	})
-	node.Handler = gw.Handle
-	webhooks := gateway.NewWebhooks(routerKicker{node}, cfg.Auth.Audience, metrics, logger, nil)
-	apply := func(cfg *config.Config) {
-		if err := gw.Apply(cfg); err != nil {
-			logger.Error("configuration not applied", slog.Any("error", err))
-			return
-		}
-		webhooks.Apply(cfg.Webhook)
-	}
-	apply(cfg)
-	live.OnChange(func(_, next *config.Config) {
-		apply(next)
-		logger.Info("configuration reloaded", slog.Int("services", len(next.Services)))
-	})
-	live.OnError(func(err error) {
-		if errors.Is(err, conf.ErrRestart) {
-			logger.Warn("configuration change needs a restart", slog.Any("error", err))
-			return
-		}
-		logger.Error("configuration not reloaded; the previous one stays", slog.Any("error", err))
-	})
-
-	life := cfg.Lifecycle
-	life.Logger = logger
-	service := srv.New(life)
-	service.Check("nats", func(context.Context) error {
-		if !nc.IsConnected() {
-			return errors.New("not connected to NATS")
-		}
-		return nil
-	})
-
-	servers := map[string]func() net.Addr{"tcp": node.TCPAddr, "ws": node.WSAddr}
-	if !cfg.Admin.Disabled {
-		admin := srv.HTTP(cfg.Admin.Address, &http.Server{
-			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, status(node, nodeID, o.Version, live)),
-			ReadHeaderTimeout: readHeaderTimeout,
-			IdleTimeout:       idleTimeout,
-		})
-		servers["admin"] = admin.Addr
-		service.Add(srv.Serve("admin", admin))
-	}
-	if certificates != nil {
-		service.Add(srv.Worker("certificates", certificates.Run))
-	}
-	service.Add(srv.Serve("moor", node))
-	if w := cfg.Webhook; w.Address != "" {
-		mux := http.NewServeMux()
-		mux.Handle(w.Path, webhooks)
-		hooks := srv.HTTP(w.Address, &http.Server{
-			Handler:           mux,
-			ReadHeaderTimeout: readHeaderTimeout,
-			IdleTimeout:       idleTimeout,
-			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
-		})
-		servers["webhook"] = hooks.Addr
-		service.Add(srv.Serve("webhook", hooks))
-	}
-	service.Add(srv.Worker("config", live.Run))
-	service.Add(srv.Hook("started", func(context.Context) error {
-		addrs := map[string]net.Addr{}
-		for name, addr := range servers {
-			if a := addr(); a != nil {
-				addrs[name] = a
-				logger.Info("listening", slog.String("listener", name), slog.String("address", a.String()))
-			}
-		}
-		if o.Started != nil {
-			o.Started(addrs)
-		}
-		return nil
-	}, nil))
-	return service.Run(ctx)
+	return s.Run(ctx)
 }
 
 // connect opens the NATS connection, which reconnects for as long as pier

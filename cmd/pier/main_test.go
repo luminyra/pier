@@ -19,7 +19,7 @@ func TestCommands(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "pier.yaml")
-	good := "node: pier-0\nauth: {issuer: https://ward.test, audience: [app], jwks_url: https://ward.test/jwks}\nservices: [{id: 1, name: chat}]\n"
+	good := "node: pier-0\nauth: {issuer: https://ward.test, apps: [app], jwks_url: https://ward.test/jwks}\nservices: [{id: 1, name: chat}]\n"
 	if err := os.WriteFile(path, []byte(good), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,16 +1,20 @@
 package config
 
 import (
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/luminyra/hail"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/veto"
+	ward "github.com/luminyra/ward/sdk"
 )
 
 type problems struct{ list []veto.Violation }
@@ -52,7 +56,7 @@ func (c *Config) Validate() error {
 	c.validateConnections(p)
 	c.validateServices(p)
 	c.validateLimits(p)
-	c.validateWebhook(p)
+	c.validateWard(p)
 	if !c.Admin.Disabled {
 		p.address("admin.address", c.Admin.Address)
 	}
@@ -91,36 +95,85 @@ func (c *Config) validateListen(p *problems) {
 
 func (c *Config) validateAuth(p *problems) {
 	a := c.Auth
-	if a.Issuer == "" {
-		p.add("auth.issuer", "is required")
+	if u, err := url.Parse(a.Issuer); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		p.add("auth.issuer", "must be ward's public URL, such as https://auth.example.com")
 	}
-	if len(a.Audience) == 0 {
-		p.add("auth.audience", "needs at least one app ID")
+	if len(a.Apps) == 0 {
+		p.add("auth.apps", "needs at least one app ID")
 	}
-	for i, aud := range a.Audience {
+	for i, app := range a.Apps {
 		switch {
-		case aud == "":
-			p.add(at("auth.audience", i), "must not be empty")
-		case strings.Contains(aud, ":"):
+		case app == "":
+			p.add(at("auth.apps", i), "must not be empty")
+		case strings.Contains(app, ":"):
 			// Connections are keyed "<app>:<user>".
-			p.add(at("auth.audience", i), "must not contain ':'")
+			p.add(at("auth.apps", i), "must not contain ':'")
 		}
 	}
-	if u, err := url.Parse(a.JWKSURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		p.add("auth.jwks_url", "must be an http or https URL")
+	if a.JWKSURL != "" {
+		switch u, err := url.Parse(a.JWKSURL); {
+		case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "":
+			p.add("auth.jwks_url", "must be an http or https URL")
+		case u.Scheme == "http" && !a.JWKS.AllowHTTP && !loopback(u.Hostname()):
+			p.add("auth.jwks_url", "must be https, or set auth.jwks.allow_http")
+		}
 	}
 	p.check("auth.jwks", a.JWKS.Validate())
-	for i, alg := range a.Algorithms {
-		switch alg {
-		case "RS256", "ES256", "EdDSA":
-		default:
-			p.add(at("auth.algorithms", i), "must be RS256, ES256 or EdDSA, got %q", alg)
-		}
-	}
 	p.nonNegative("auth.leeway", a.Leeway)
 	if a.QueryParameter == "" {
 		p.add("auth.query_parameter", `is required; "-" turns it off`)
 	}
+	switch id := a.Identity; {
+	case id.Secret != "" && id.SecretFile != "":
+		p.add("auth.identity", "needs at most one of secret and secret_file")
+	case id.Secret != "":
+		if _, err := DecodeSecret(id.Secret); err != nil {
+			p.add("auth.identity.secret", "%s", err)
+		}
+	}
+}
+
+// MinIdentitySecret is the least number of bytes of the identity secret, as
+// seal/pass requires.
+const MinIdentitySecret = 32
+
+// DecodeSecret decodes an identity secret as the ward SDK decodes its
+// gateway secrets: base64, standard or URL-safe, padded or not, of at least
+// MinIdentitySecret bytes.
+func DecodeSecret(s string) ([]byte, error) {
+	s = strings.TrimSpace(s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil {
+			if len(b) < MinIdentitySecret {
+				return nil, fmt.Errorf("must be base64 of at least %d bytes", MinIdentitySecret)
+			}
+			return b, nil
+		}
+	}
+	return nil, errors.New("must be base64, such as the output of openssl rand -base64 48")
+}
+
+// Load returns the identity secret, read from its file when secret_file is
+// set, or nil when there is none.
+func (id Identity) Load() ([]byte, error) {
+	s := id.Secret
+	if id.SecretFile != "" {
+		data, err := os.ReadFile(id.SecretFile)
+		if err != nil {
+			return nil, fmt.Errorf("auth.identity.secret_file: %w", err)
+		}
+		if s = strings.TrimSpace(string(data)); s == "" {
+			return nil, errors.New("auth.identity.secret_file: the file is empty")
+		}
+	}
+	if s == "" {
+		return nil, nil
+	}
+	secret, err := DecodeSecret(s)
+	if err != nil {
+		return nil, fmt.Errorf("auth.identity: the secret %w", err)
+	}
+	return secret, nil
 }
 
 func (c *Config) validateNATS(p *problems) {
@@ -206,41 +259,47 @@ func (c *Config) validateLimits(p *problems) {
 	}
 }
 
-func (c *Config) validateWebhook(p *problems) {
-	w := c.Webhook
+func (c *Config) validateWard(p *problems) {
+	if e := c.Ward.Events; !e.Disabled {
+		if !ValidToken(e.Stream) || strings.ContainsAny(e.Stream, "/\\") {
+			p.add("ward.events.stream", "must be a stream name of letters, digits, '-' and '_'")
+		}
+		if !ValidSubject(e.SubjectPrefix) {
+			p.add("ward.events.subject_prefix", "must be a NATS subject without wildcards")
+		}
+		if !ValidToken(e.Group) || strings.ContainsAny(e.Group, "/\\") {
+			p.add("ward.events.group", "must be a name of letters, digits, '-' and '_'")
+		}
+	}
+	w := c.Ward.Webhook
 	if w.Address == "" {
+		if len(w.Secrets) > 0 || len(w.AppSecrets) > 0 {
+			p.add("ward.webhook.address", "is required with secrets")
+		}
 		return
 	}
-	p.address("webhook.address", w.Address)
+	p.address("ward.webhook.address", w.Address)
 	if _, port, _ := net.SplitHostPort(w.Address); w.Address == c.Admin.Address && port != "0" && !c.Admin.Disabled {
-		p.add("webhook.address", "must differ from admin.address")
+		p.add("ward.webhook.address", "must differ from admin.address")
 	}
 	if !strings.HasPrefix(w.Path, "/") {
-		p.add("webhook.path", "must start with /")
+		p.add("ward.webhook.path", "must start with /")
 	}
-	if len(w.Secrets) == 0 {
-		p.add("webhook.secrets", "needs at least one secret")
-	}
-	for i, s := range w.Secrets {
-		if _, err := hail.ParseSecret(s); err != nil {
-			p.add(at("webhook.secrets", i), "must be a secret as ward shows it, whsec_ and base64")
+	for app := range w.AppSecrets {
+		if !slices.Contains(c.Auth.Apps, app) {
+			p.add("ward.webhook.app_secrets."+app, "is not one of auth.apps")
 		}
 	}
-	if w.ForwardURL != "" {
-		if u, err := url.Parse(w.ForwardURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			p.add("webhook.forward_url", "must be an http or https URL")
-		}
+	if _, err := (ward.Webhook{Secrets: w.Secrets, AppSecrets: w.AppSecrets}).Handler(); err != nil {
+		p.add("ward.webhook.secrets", "%s; give secrets or app_secrets as ward showed them (whsec_...)", strings.TrimPrefix(err.Error(), "ward: "))
 	}
-	p.nonNegative("webhook.forward_timeout", w.ForwardTimeout)
 }
 
-// WebhookSecrets parses the webhook secrets, which Validate checked.
-func (w Webhook) WebhookSecrets() []hail.Secret {
-	var out []hail.Secret
-	for _, s := range w.Secrets {
-		if secret, err := hail.ParseSecret(s); err == nil {
-			out = append(out, secret)
-		}
+// loopback reports whether host names the loopback interface.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
 	}
-	return out
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

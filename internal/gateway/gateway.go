@@ -1,48 +1,26 @@
 // Package gateway is pier's behavior: it authenticates connections, answers
 // its own commands, forwards the others to backends over NATS request and
-// reply, and acts on ward's webhooks.
+// reply with the caller's identity in seal/pass headers, and closes the
+// connections whose session or user ward ends.
 package gateway
 
 import (
 	"context"
 	"crypto/rand"
 	"log/slog"
+	"maps"
 	"strconv"
 	"sync/atomic"
 	"time"
 
 	"github.com/luminyra/dove"
+	"github.com/luminyra/errs"
 	"github.com/luminyra/moor"
+	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/seal/pass"
 )
-
-// Headers of a forwarded request. The payload is the client's, as it came.
-const (
-	HeaderUser      = "Pier-User"
-	HeaderSession   = "Pier-Session"
-	HeaderDevice    = "Pier-Device"
-	HeaderPlatform  = "Pier-Platform"
-	HeaderApp       = "Pier-App"
-	HeaderCommand   = "Pier-Command"
-	HeaderMethod    = "Pier-Method"
-	HeaderRequestID = "Pier-Request-Id"
-	HeaderNode      = "Pier-Node"
-	HeaderTransport = "Pier-Transport"
-)
-
-// Commands of service 0, pier's own.
-const (
-	// CommandSetBackground records whether the app is in the background:
-	// its payload is one byte, 1 for background and 0 for foreground.
-	CommandSetBackground uint32 = 0x0000_0001
-)
-
-// Service returns the service ID of a command, its high 16 bits.
-func Service(command uint32) uint16 { return uint16(command >> 16) }
-
-// Method returns the method of a command, its low 16 bits.
-func Method(command uint32) uint16 { return uint16(command) }
 
 // Options configure a Gateway.
 type Options struct {
@@ -66,6 +44,7 @@ type table struct {
 	services map[uint16]service
 	limiter  *resil.KeyedLimiter // nil without a limit
 	limits   config.Limits       // that limiter applies
+	signer   *pass.Signer        // nil writes the identity unsigned
 }
 
 type service struct {
@@ -86,10 +65,21 @@ func New(o Options) *Gateway {
 	return g
 }
 
-// Apply switches to the services and limits of cfg, which is valid. The
-// rate limit's buckets start full again when the limit changes.
+// Apply switches to the services, limits and identity secret of cfg, which
+// is valid. The rate limit's buckets start full again when the limit
+// changes. It fails, and changes nothing, when the secret's file cannot be
+// read.
 func (g *Gateway) Apply(cfg *config.Config) error {
 	t := &table{services: map[uint16]service{}}
+	secret, err := cfg.Auth.Identity.Load()
+	if err != nil {
+		return err
+	}
+	if secret != nil {
+		if t.signer, err = pass.NewSigner(pass.SignerConfig{Secret: secret}); err != nil {
+			return err
+		}
+	}
 	for _, s := range cfg.Services {
 		t.services[uint16(s.ID)] = service{name: s.Name, subject: s.SubjectOf(), timeout: s.TimeoutOf()}
 	}
@@ -115,18 +105,18 @@ func (g *Gateway) Handle(ctx context.Context, req *moor.Request) error {
 	t := g.table.Load()
 	id := req.Conn.Identity()
 	if t.limiter != nil && !t.limiter.Allow(limitKey(id)) {
-		g.o.Metrics.request(ctx, serviceLabel(t, req.Command), CodeRateLimited, 0)
-		return coded(CodeRateLimited, "pier: too many requests")
+		g.o.Metrics.request(ctx, serviceLabel(t, req.Command), pier.CodeRateLimited, 0)
+		return coded(pier.CodeRateLimited, "pier: too many requests")
 	}
-	if Service(req.Command) == 0 {
+	if pier.Service(req.Command) == 0 {
 		return g.own(ctx, req)
 	}
-	s, ok := t.services[Service(req.Command)]
+	s, ok := t.services[pier.Service(req.Command)]
 	if !ok {
-		g.o.Metrics.request(ctx, "unknown", CodeUnknownService, 0)
-		return coded(CodeUnknownService, "pier: no service "+strconv.Itoa(int(Service(req.Command))))
+		g.o.Metrics.request(ctx, "unknown", pier.CodeUnknownService, 0)
+		return coded(pier.CodeUnknownService, "pier: no service "+strconv.Itoa(int(pier.Service(req.Command))))
 	}
-	return g.forward(ctx, req, id, s)
+	return g.forward(ctx, req, id, s, t.signer)
 }
 
 // limitKey is the session, which outlives a reconnection, or the app's
@@ -139,10 +129,10 @@ func limitKey(id moor.Identity) string {
 }
 
 func serviceLabel(t *table, command uint32) string {
-	if Service(command) == 0 {
+	if pier.Service(command) == 0 {
 		return "pier"
 	}
-	if s, ok := t.services[Service(command)]; ok {
+	if s, ok := t.services[pier.Service(command)]; ok {
 		return s.name
 	}
 	return "unknown"
@@ -152,10 +142,10 @@ func serviceLabel(t *table, command uint32) string {
 func (g *Gateway) own(ctx context.Context, req *moor.Request) error {
 	start := time.Now()
 	switch req.Command {
-	case CommandSetBackground:
+	case pier.CommandSetBackground:
 		if len(req.Payload) != 1 || req.Payload[0] > 1 {
-			g.o.Metrics.request(ctx, "pier", CodeBadRequest, time.Since(start))
-			return coded(CodeBadRequest, "pier: SetBackground takes one byte, 0 or 1")
+			g.o.Metrics.request(ctx, "pier", pier.CodeBadRequest, time.Since(start))
+			return coded(pier.CodeBadRequest, "pier: SetBackground takes one byte, 0 or 1")
 		}
 		if err := req.Conn.SetBackground(ctx, req.Payload[0] == 1); err != nil {
 			// The flag is set on this node; the next route refresh
@@ -165,8 +155,8 @@ func (g *Gateway) own(ctx context.Context, req *moor.Request) error {
 		g.o.Metrics.request(ctx, "pier", codeOK, time.Since(start))
 		return reply(req, nil)
 	}
-	g.o.Metrics.request(ctx, "pier", CodeUnknownCommand, 0)
-	return coded(CodeUnknownCommand, "pier: no command "+strconv.Itoa(int(req.Command)))
+	g.o.Metrics.request(ctx, "pier", pier.CodeUnknownCommand, 0)
+	return coded(pier.CodeUnknownCommand, "pier: no command "+strconv.Itoa(int(req.Command)))
 }
 
 // reply answers a request that asked for an answer, with a non-zero ID.
@@ -177,26 +167,17 @@ func reply(req *moor.Request, payload []byte) error {
 	return req.Reply(payload)
 }
 
-func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identity, s service) error {
+func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identity, s service, signer *pass.Signer) error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	requestID := rand.Text()
-	headers := map[string]string{
-		HeaderUser:      id.Attrs[AttrUser],
-		HeaderDevice:    id.Device,
-		HeaderApp:       id.Attrs[AttrApp],
-		HeaderCommand:   strconv.FormatUint(uint64(req.Command), 10),
-		HeaderMethod:    strconv.Itoa(int(Method(req.Command))),
-		HeaderRequestID: requestID,
-		HeaderNode:      g.o.Node,
-		HeaderTransport: req.Conn.Transport(),
-	}
-	if id.Session != "" {
-		headers[HeaderSession] = id.Session
-	}
-	if id.Platform != "" {
-		headers[HeaderPlatform] = id.Platform
+	headers := make(map[string]string, len(id.Attrs)+6)
+	pier.Request{Command: req.Command, ID: requestID, Node: g.o.Node, Transport: req.Conn.Transport()}.Write(headers)
+	if err := writeIdentity(headers, id.Attrs, signer); err != nil {
+		// The identity was written once at authentication; it reads back.
+		g.o.Metrics.request(ctx, s.name, pier.CodeInternal, time.Since(start))
+		return errs.Wrap(err, "pier: identity not forwarded", errs.Code.Attr(pier.CodeInternal))
 	}
 	answer, err := g.o.Requester.Request(ctx, dove.Message{ID: requestID, Topic: s.subject, Payload: req.Payload, Headers: headers})
 	if err != nil {
@@ -204,7 +185,7 @@ func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identi
 		code, _ := Describe(err)
 		g.o.Metrics.request(ctx, s.name, code, time.Since(start))
 		level := slog.LevelDebug
-		if code == CodeUnavailable || code == CodeTimeout {
+		if code == pier.CodeUnavailable || code == pier.CodeTimeout {
 			level = slog.LevelWarn
 		}
 		g.o.Logger.Log(ctx, level, "request failed", slog.String("service", s.name), slog.Uint64("command", uint64(req.Command)),
@@ -213,4 +194,18 @@ func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identi
 	}
 	g.o.Metrics.request(ctx, s.name, codeOK, time.Since(start))
 	return reply(req, answer.Payload)
+}
+
+// writeIdentity writes the identity headers that a connection's Attrs hold
+// into headers, signed with signer, or as they are without one.
+func writeIdentity(headers, attrs map[string]string, signer *pass.Signer) error {
+	if signer == nil {
+		maps.Copy(headers, attrs)
+		return nil
+	}
+	who, err := pass.Read(pass.MapCarrier(attrs))
+	if err != nil {
+		return err
+	}
+	return signer.Write(pass.MapCarrier(headers), who)
 }
