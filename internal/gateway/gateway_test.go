@@ -229,6 +229,11 @@ func TestRateLimit(t *testing.T) {
 	if err := h.gw.Apply(&config.Config{Limits: config.Limits{Rate: 1, MaxSessions: 0}}); err == nil {
 		t.Fatal("invalid limits applied")
 	}
+	for _, id := range []int{0, 0x10000} {
+		if err := h.gw.Apply(&config.Config{Services: []config.Service{{ID: id, Name: "chat"}}}); err == nil {
+			t.Fatalf("service id %d applied", id)
+		}
+	}
 	if limitKey(moor.Identity{User: "u", Device: "d"}) != "u/d" {
 		t.Fatal("limit key without a session")
 	}
@@ -240,11 +245,11 @@ func TestAuth(t *testing.T) {
 	addr := h.node.TCPAddr().String()
 	refused := func(token string) {
 		t.Helper()
-		c, err := testclient.TCP(addr)
+		c, err := testclient.TCP(t.Context(), addr)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
+		defer c.Discard()
 		if reason, _ := testclient.ClosedReason(c.Auth(token)); reason != moor.ReasonUnauthorized {
 			t.Fatalf("token %.20q: reason %s", token, reason)
 		}
@@ -253,11 +258,11 @@ func TestAuth(t *testing.T) {
 	refused(k.token("u", app, time.Hour, nil))                      // no session or device
 	refused(k.token("u", app, time.Hour, map[string]any{"sid": 5})) // malformed
 	refused(k.expired("u", device("s", "d", "")))
-	c, err := testclient.TCP(addr) // an empty Auth frame
+	c, err := testclient.TCP(t.Context(), addr) // an empty Auth frame
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer c.Discard()
 	if err := c.Send(moor.Frame{Kind: moor.KindAuth, ID: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +331,9 @@ func TestWebSocketCredentials(t *testing.T) {
 	if err := c.Auth(""); err != nil {
 		t.Fatal(err)
 	}
-	c.Close()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	c, _, err = testclient.WS(t.Context(), base+"?access_token="+url.QueryEscape(token), nil)
 	if err != nil {
@@ -341,7 +348,9 @@ func TestWebSocketCredentials(t *testing.T) {
 	if req := <-h.seen; req.Headers[pier.HeaderTransport] != "ws" {
 		t.Fatalf("transport %q", req.Headers[pier.HeaderTransport])
 	}
-	c.Close()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	c, _, err = testclient.WS(t.Context(), base, nil)
 	if err != nil {
@@ -350,11 +359,13 @@ func TestWebSocketCredentials(t *testing.T) {
 	if err := c.Auth(token); err != nil {
 		t.Fatal(err)
 	}
-	c.Close()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	_, resp, err := testclient.WS(t.Context(), base, http.Header{"Authorization": {"Bearer nope"}})
-	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("bad token upgrade: %v %v", resp, err)
+	_, status, err := testclient.WS(t.Context(), base, http.Header{"Authorization": {"Bearer nope"}})
+	if err == nil || status != http.StatusUnauthorized {
+		t.Fatalf("bad token upgrade: %d %v", status, err)
 	}
 }
 

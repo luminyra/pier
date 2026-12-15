@@ -7,8 +7,10 @@ package gateway
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -81,6 +83,9 @@ func (g *Gateway) Apply(cfg *config.Config) error {
 		}
 	}
 	for _, s := range cfg.Services {
+		if s.ID < 1 || s.ID > math.MaxUint16 {
+			return fmt.Errorf("pier: service %q: id %d is not 1 to 65535", s.Name, s.ID)
+		}
 		t.services[uint16(s.ID)] = service{name: s.Name, subject: s.SubjectOf(), timeout: s.TimeoutOf()}
 	}
 	old := g.table.Load()
@@ -141,8 +146,7 @@ func serviceLabel(t *table, command uint32) string {
 // own answers the commands of service 0.
 func (g *Gateway) own(ctx context.Context, req *moor.Request) error {
 	start := time.Now()
-	switch req.Command {
-	case pier.CommandSetBackground:
+	if req.Command == pier.CommandSetBackground {
 		if len(req.Payload) != 1 || req.Payload[0] > 1 {
 			g.o.Metrics.request(ctx, "pier", pier.CodeBadRequest, time.Since(start))
 			return coded(pier.CodeBadRequest, "pier: SetBackground takes one byte, 0 or 1")
