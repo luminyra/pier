@@ -35,7 +35,7 @@ NATS and pier run in Docker; an example chat backend, which also stands in for w
 
 ```sh
 make image                                   # builds pier:dev from the workspace
-docker compose -f examples/compose.yaml up   # nats:2.12 with JetStream, and pier
+docker compose -f examples/compose.yaml up   # nats:2.12.15-alpine with JetStream, and pier
 go run ./examples/backend                    # answers service 1 over NATS, serves a JWKS and dev tokens on :9000
 go run ./examples/client -text hello         # signs in over TCP, sends one message
 ```
