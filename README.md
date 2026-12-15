@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/pier/logo-v4.webp" alt="A red mooring bollard wrapped in rope." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/pier/logo-v5.webp" alt="A wooden pier with coral lines tied to its posts." width="96" height="96">
 
 # pier
 
