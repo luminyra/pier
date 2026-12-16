@@ -12,6 +12,7 @@ import (
 	"github.com/luminyra/mint"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 )
@@ -41,6 +42,10 @@ type Config struct {
 	// Discovery registers pier's WebSocket address in Consul while it is
 	// ready, for the gateways and load balancers in front of it.
 	Discovery discovery.ServiceConfig `toml:"discovery" env:"DISCOVERY" reload:"restart"`
+	// Identity is pier's identity among the platform's services: the client
+	// listeners serve mutual TLS with it, in place of tls, for a gateway in
+	// front of pier, and pier reads ward's keys with it.
+	Identity workload.Config `toml:"identity" env:"IDENTITY" reload:"restart"`
 }
 
 // Listen holds the client addresses. At least one is set.

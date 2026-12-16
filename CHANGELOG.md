@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+Released as `v0.8.0`.
+
+### Added
+
+- `[identity]`: the client listeners serve mutual TLS with pier's seal/workload identity, in place of `tls`, for a gateway in front of pier, and pier reads ward's keys with it. Requires seal v0.8.0.
+
 ## [0.7.0] - 2026-12-16
 
 Released as `v0.7.0`.

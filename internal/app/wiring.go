@@ -23,6 +23,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/pier/internal/gateway"
+	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
 	ward "github.com/luminyra/ward/sdk"
 	natsgo "github.com/nats-io/nats.go"
@@ -86,15 +87,28 @@ func register(c *ioc.Container, w wiring) {
 		slog.SetDefault(logger)
 		return logger.With(slog.String("node", string(c.Need[nodeID]()))), nil
 	})
+	c.Provide(func(c *ioc.Container) (*workload.Identity, error) {
+		id, err := workload.New(c.Need[startup]().Identity, "pier", c.Need[*slog.Logger]())
+		if err != nil {
+			return nil, srv.UsageError(fmt.Errorf("identity: %w", err))
+		}
+		return id, nil
+	})
 	c.Provide(func(c *ioc.Container) (*ward.Verifier, error) {
-		v, err := newVerifier(c.Need[startup]().Auth)
+		v, err := newVerifier(c.Need[startup]().Auth, c.Need[*workload.Identity]())
 		if err != nil {
 			return nil, srv.UsageError(fmt.Errorf("auth: %w", err))
 		}
 		return v, nil
 	})
 	c.Provide(func(c *ioc.Container) (listenTLS, error) {
-		cfg := c.Need[startup]().TLS
+		cfg, id := c.Need[startup]().TLS, c.Need[*workload.Identity]()
+		if id != nil {
+			if cfg != nil {
+				return listenTLS{}, srv.UsageError(errors.New("tls and identity: set one of them"))
+			}
+			return listenTLS{config: http1Only(id.ServerTLS())}, nil
+		}
 		if cfg == nil {
 			return listenTLS{}, nil
 		}
@@ -151,9 +165,31 @@ func register(c *ioc.Container, w wiring) {
 }
 
 // newVerifier verifies ward's access tokens, with ward's keys from jwks_url
-// when it is set.
-func newVerifier(a config.Auth) (*ward.Verifier, error) {
-	return ward.NewVerifier(ward.VerifierConfig{Issuer: a.Issuer, Apps: a.Apps, JWKSURL: a.JWKSURL, JWKS: a.JWKS, Leeway: a.Leeway})
+// when it is set, read with pier's identity when it has one.
+func newVerifier(a config.Auth, id *workload.Identity) (*ward.Verifier, error) {
+	jwks := a.JWKS
+	if id != nil {
+		jwks.Client = id.HTTPClient("ward")
+	}
+	return ward.NewVerifier(ward.VerifierConfig{Issuer: a.Issuer, Apps: a.Apps, JWKSURL: a.JWKSURL, JWKS: jwks, Leeway: a.Leeway})
+}
+
+// http1Only offers only HTTP/1.1 by ALPN, which WebSocket upgrades need, on
+// every handshake of cfg.
+func http1Only(cfg *tls.Config) *tls.Config {
+	cfg.NextProtos = []string{"http/1.1"}
+	if next := cfg.GetConfigForClient; next != nil {
+		cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			c, err := next(hello)
+			if c == nil || err != nil {
+				return c, err
+			}
+			c = c.Clone()
+			c.NextProtos = []string{"http/1.1"}
+			return c, nil
+		}
+	}
+	return cfg
 }
 
 // Service is the assembled pier process: the client listeners, the admin
@@ -258,6 +294,9 @@ func newService(c *ioc.Container) (*Service, error) {
 	}
 	if listen.certificates != nil {
 		service.Add(srv.Worker("certificates", listen.certificates.Run))
+	}
+	if id := c.Need[*workload.Identity](); id != nil {
+		service.Add(srv.Worker("identity", id.Run))
 	}
 	service.Add(srv.Serve("moor", server))
 	if hook := cfg.Ward.Webhook; hook.Address != "" {
