@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -8,8 +9,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/luminyra/conf"
+	"github.com/luminyra/disc"
+	discovery "github.com/luminyra/disc/consul"
 	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/mint"
@@ -225,6 +229,15 @@ func newService(c *ioc.Container) (*Service, error) {
 
 	life := cfg.Lifecycle
 	life.Logger = logger
+	_, announcer, err := discovery.Join(cfg.Discovery, "pier", map[string]string{disc.MetaProtocol: "http"}, logger)
+	if err != nil {
+		return nil, srv.UsageError(fmt.Errorf("discovery: %w", err))
+	}
+	if announcer != nil && life.WithdrawTimeout == 0 {
+		// The announcer withdraws the registration before pier drains,
+		// within its own timeout.
+		life.WithdrawTimeout = cmp.Or(cfg.Discovery.Announce.Timeout, 5*time.Second)
+	}
 	service := srv.New(life)
 	service.Check("nats", func(context.Context) error {
 		if !nc.IsConnected() {
@@ -265,6 +278,9 @@ func newService(c *ioc.Container) (*Service, error) {
 		}, kicks.Events())))
 	}
 	service.Add(srv.Worker("config", live.Run))
+	if announcer != nil {
+		service.Add(srv.Serve("announce", announcer))
+	}
 	service.Add(srv.Hook("started", func(context.Context) error {
 		addrs := map[string]net.Addr{}
 		for name, addr := range servers {

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Released as `v0.7.0`.
+
+### Added
+
+- `[discovery]` registers pier's WebSocket address in Consul while it is ready and withdraws it before pier drains; requires disc consul/v0.5.0.
+
 ## [0.6.0] - 2026-12-16
 
 Released as `v0.6.0`.

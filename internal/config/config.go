@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/luminyra/codec/toml"
+	discovery "github.com/luminyra/disc/consul"
 	"github.com/luminyra/mint"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
@@ -37,6 +38,9 @@ type Config struct {
 	Log         sl.Config        `toml:"log" env:"LOG" reload:"restart"`
 	Telemetry   telemetry.Config `toml:"telemetry" env:"TELEMETRY" reload:"restart"`
 	Lifecycle   srv.Config       `toml:"lifecycle" env:"LIFECYCLE" reload:"restart"`
+	// Discovery registers pier's WebSocket address in Consul while it is
+	// ready, for the gateways and load balancers in front of it.
+	Discovery discovery.ServiceConfig `toml:"discovery" env:"DISCOVERY" reload:"restart"`
 }
 
 // Listen holds the client addresses. At least one is set.

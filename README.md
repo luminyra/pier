@@ -109,6 +109,7 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `ward.webhook.app_secrets` | none | Secrets of each app's own webhooks, by app ID: `{ "<app>" = ["whsec_…"] }`. A secret of one app passes no event of another. |
 | `admin.address` | `127.0.0.1:9901` | Probes, metrics and status. |
 | `admin.allow_remote` | false | Serves `/status` to peers that are not on the loopback interface; probes and metrics are always served. |
+| `discovery.enabled`, `.address`, `.consul`, `.name` | off, none, `http://127.0.0.1:8500`, `pier` | Registers `address`, the WebSocket listener as gateways and load balancers reach it, in Consul while pier is ready, with `protocol = http` in its metadata, and withdraws it before pier drains. See [disc](https://github.com/luminyra/disc). |
 | `admin.disabled` | false | Turns the admin listener off. |
 | `log.level`, `log.format` | `info`, `json` | `debug` logs every connection and failed request. |
 | `telemetry` | none | `otlp_endpoint`, `otlp_insecure`, `otlp_logs`, `trace_sample_ratio`, `metric_interval`, `prometheus`; see [obs](https://github.com/luminyra/obs). |
