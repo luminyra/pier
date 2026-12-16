@@ -2,7 +2,7 @@ GO ?= go
 # An application: what is left uncovered is mostly process-level failure paths.
 COVER_MIN ?= 90
 COUNT ?= 10
-MODULES := . api
+MODULES := . api sdk
 
 # Inside the Luminyra workspace, build against the local libraries in
 # ../go.work; a standalone checkout uses the versions in go.mod.

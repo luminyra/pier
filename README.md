@@ -353,43 +353,33 @@ An error's outermost `errs.Code` becomes the client's `code`, and its `errs.Publ
 
 ### Pushing to devices
 
-Backends push with a `moor.Router` that shares pier's route bucket and push prefix; they need no node IDs, which the routes name.
+Backends push with [pier/sdk](sdk), a `moor.Router` over pier's route bucket and push prefix that it binds on first use; they need no node IDs, which the routes name.
 
-pier keys every connection by **app and user**: moor's user is `<app>:<user>`, `pier.UserKey(who.AppID, who.UserID)`, such as `01J9ZQ4M3V6B7N8P9R0S1T2U3W:0193c1d2-…`. ward lets several apps share one pool of users, so the same user ID signs in to each of them; with the app in the key, a backend of one app reaches only that app's devices, a device signing in to one app does not replace its connection to another, and ward's webhooks for one app close only that app's connections. So every `moor.Target`, `Lookup` and route that a backend handles names `app + ":" + user`, never the bare user ID:
+pier keys every connection by **app and user**: moor's user is `<app>:<user>`, `pier.UserKey(who.AppID, who.UserID)`, such as `01J9ZQ4M3V6B7N8P9R0S1T2U3W:0193c1d2-…`. ward lets several apps share one pool of users, so the same user ID signs in to each of them; with the app in the key, a backend of one app reaches only that app's devices, a device signing in to one app does not replace its connection to another, and ward's webhooks for one app close only that app's connections. The SDK's `User(app, user)` builds such a target; a target of the bare user ID matches no connection, so nothing is delivered.
 
 ```go
-nc, err := natsgo.Connect(natsURL)
+nc, err := dovenats.Connect(dovenats.Connection{URL: natsURL}, dovenats.ConnectOptions{Name: "chat", Logger: logger, Retry: true})
 if err != nil {
 	return err
 }
-js, err := jetstream.New(nc)
+devices, err := piersdk.New(piersdk.Config{Conn: nc}) // PushPrefix: nats.push_prefix, RoutesBucket: routes.bucket
 if err != nil {
 	return err
 }
-locator, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: pier.DefaultRoutesBucket}) // routes.bucket
-if err != nil {
-	return err
-}
-direct, err := dovenats.NewDirect(dovenats.DirectConfig{Conn: nc, Prefix: pier.DefaultPushPrefix}) // nats.push_prefix
-if err != nil {
-	return err
-}
-router := &moor.Router{Locator: locator, Publisher: direct}
 
 // In a request handler, who is the sender, from ReadIdentity.
 // A new message for bob's devices in this app, and for the sender's other
 // devices in it, except the connection that sent it:
-err = router.Deliver(ctx, moor.Frame{Kind: moor.KindPush, Command: cmdNewMessage, Payload: body},
-	moor.Target{User: pier.UserKey(who.AppID, "bob")},
-	moor.Target{User: pier.UserKey(who.AppID, who.UserID), Except: who.SessionID},
-)
+self := piersdk.User(who.AppID, who.UserID)
+self.Except = who.SessionID
+err = devices.Push(ctx, cmdNewMessage, body, piersdk.User(who.AppID, "bob"), self)
 ```
 
-A target of the bare user ID matches no connection, so nothing is delivered. In the route bucket, moor's NATS locator keeps keys of letters, digits, `-` and `_` as they are and stores others, such as these with their `:`, as `=` and their base64url; backends never see that, as they pass and get the plain `<app>:<user>`.
+In the route bucket, moor's NATS locator keeps keys of letters, digits, `-` and `_` as they are and stores others, such as these with their `:`, as `=` and their base64url; backends never see that, as they pass and get the plain `<app>:<user>`.
 
-`Deliver` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `router.Kick(ctx, moor.Reason(pier.ReasonSessionEnded), "…", moor.Target{User: pier.UserKey(app, user)})` closes connections the same way.
+`Push` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `devices.Kick(ctx, pier.ReasonSessionEnded, "…", piersdk.User(app, user))` closes connections the same way.
 
-`locator.Lookup(ctx, pier.UserKey(app, user))` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when no route is in the foreground, send an offline push notification, for example with [beam](https://github.com/luminyra/beam) and the tokens ward holds. `locator.Watch` reports every change, for presence, of every app: a route's `User` is the key, so split it with `pier.SplitUserKey` (app IDs hold no `:`) and skip other apps' routes.
+`devices.Lookup(ctx, app, user)` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when `piersdk.Foreground(routes)` is false, send an offline push notification, for example through [bell](https://github.com/luminyra/bell). For presence, `devices.Locator(ctx)` gives moor's locator, whose `Watch` reports every change of every app: a route's `User` is the key, so split it with `pier.SplitUserKey` (app IDs hold no `:`) and skip other apps' routes. A backend that builds its own `moor.Router` over `moornats.NewLocator` and `dovenats.NewDirect` with the same bucket and prefix works too.
 
 ### Hearing from ward
 
@@ -448,11 +438,11 @@ The connection metrics come from [otelmoor](https://github.com/luminyra/obs/tree
 
 ## Development
 
-pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; a standalone checkout uses the released versions in `go.mod`. The repository holds two modules: pier itself and [`api`](api), the contract with backends, released with `api/vX.Y.Z` tags.
+pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; a standalone checkout uses the released versions in `go.mod`. The repository holds three modules: pier itself, [`api`](api), the contract with backends, released with `api/vX.Y.Z` tags, and [`sdk`](sdk), the Go SDK of backends, released with `sdk/vX.Y.Z` tags.
 
 ```sh
 make check   # Formatting, module, vet and go fix checks; race tests with at least 90% coverage
-make lint    # golangci-lint with .golangci.yml in both modules; needs golangci-lint v2, and is not part of check
+make lint    # golangci-lint with .golangci.yml in every module; needs golangci-lint v2, and is not part of check
 make run     # Run pier with examples/pier.toml, or CONFIG=<file>
 make build   # bin/pier
 make image   # The pier:dev image, built from the workspace root
