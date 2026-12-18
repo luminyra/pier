@@ -274,7 +274,10 @@ func newService(c *ioc.Container) (*Service, error) {
 		// within its own timeout.
 		life.WithdrawTimeout = cmp.Or(cfg.Discovery.Announce.Timeout, 5*time.Second)
 	}
-	service := srv.New(life)
+	service, err := srv.New(life)
+	if err != nil {
+		return nil, srv.UsageError(err)
+	}
 	service.Check("nats", func(context.Context) error {
 		if !nc.IsConnected() {
 			return errors.New("not connected to NATS")

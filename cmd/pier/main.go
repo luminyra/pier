@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
 
 	"github.com/luminyra/pier/internal/app"
 	"github.com/luminyra/pier/internal/config"
@@ -33,10 +32,10 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	case "check":
 		return check(args[1:], stdout, lookup)
 	case "version":
-		_, err := fmt.Fprintln(stdout, version())
+		_, err := fmt.Fprintln(stdout, srv.Version())
 		return err
 	}
-	return app.Run(ctx, args, app.Options{Version: version(), Lookup: lookup})
+	return app.Run(ctx, args, app.Options{Version: srv.Version(), Lookup: lookup})
 }
 
 func check(args []string, stdout io.Writer, lookup func(string) (string, bool)) error {
@@ -51,11 +50,4 @@ func check(args []string, stdout io.Writer, lookup func(string) (string, bool)) 
 	}
 	_, err = fmt.Fprintf(stdout, "configuration ok: node %s, %d services\n", cfg.NodeID(lookup, nil), len(cfg.Services))
 	return err
-}
-
-func version() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-	return "devel"
 }
