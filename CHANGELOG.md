@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-18
+
+Released as `v0.8.1`.
+
 ### Changed
 
 - Built against the latest Luminyra libraries: moor v0.4.1 removes the routes of connections that `Close` ends, and veto v0.3.2 and codec v0.5.1 carry their fixes.
