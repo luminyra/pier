@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/luminyra/dove/nats v0.7.0
-	github.com/luminyra/moor v0.4.0
+	github.com/luminyra/moor v0.4.1
 	github.com/luminyra/moor/nats v0.2.1
 	github.com/luminyra/pier/api v0.1.1
 	github.com/nats-io/nats-server/v2 v2.15.4
@@ -15,13 +15,13 @@ require (
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
-	github.com/luminyra/codec v0.5.0 // indirect
+	github.com/luminyra/codec v0.5.1 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
 	github.com/luminyra/conc v0.4.0 // indirect
 	github.com/luminyra/dove v0.5.0 // indirect
 	github.com/luminyra/errs v0.2.0 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
-	github.com/luminyra/resil v0.6.1 // indirect
+	github.com/luminyra/resil v0.6.2 // indirect
 	github.com/luminyra/rx v0.3.0 // indirect
 	github.com/luminyra/trans/ws v0.5.0 // indirect
 	github.com/minio/highwayhash v1.0.4 // indirect

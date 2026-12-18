@@ -3,7 +3,7 @@ module github.com/luminyra/pier
 go 1.27.0
 
 require (
-	github.com/luminyra/codec v0.5.0
+	github.com/luminyra/codec v0.5.1
 	github.com/luminyra/conf v0.5.0
 	github.com/luminyra/conf/consul v0.5.0
 	github.com/luminyra/disc v0.5.0
@@ -14,18 +14,18 @@ require (
 	github.com/luminyra/hail v0.7.0
 	github.com/luminyra/ioc v0.2.0
 	github.com/luminyra/mint v0.2.0
-	github.com/luminyra/moor v0.4.0
+	github.com/luminyra/moor v0.4.1
 	github.com/luminyra/moor/nats v0.2.1
 	github.com/luminyra/obs/oteldove v0.2.1
 	github.com/luminyra/obs/otelmoor v0.1.0
-	github.com/luminyra/obs/telemetry v0.7.0
+	github.com/luminyra/obs/telemetry v0.8.0
 	github.com/luminyra/pier/api v0.1.1
-	github.com/luminyra/resil v0.6.1
+	github.com/luminyra/resil v0.6.2
 	github.com/luminyra/seal v0.8.0
 	github.com/luminyra/sl v0.7.0
 	github.com/luminyra/srv v0.7.0
 	github.com/luminyra/trans/ws v0.5.0
-	github.com/luminyra/veto v0.3.1
+	github.com/luminyra/veto v0.3.2
 	github.com/luminyra/ward/event v0.1.0
 	github.com/luminyra/ward/sdk v0.7.0
 	github.com/nats-io/nats-server/v2 v2.15.4
