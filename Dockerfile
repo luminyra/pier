@@ -13,6 +13,10 @@ ENV CGO_ENABLED=0
 
 WORKDIR /src
 COPY . .
+# Drop the go.work entries whose module is not in the build context, such as
+# the private berth: a module of go.work that requires another one by version
+# makes Go fetch that version's go.mod, which needs access to its repository.
+RUN go work edit $(awk '$1 ~ /^[.][/]/ { print $1 }' go.work | while read -r dir; do [ -f "$dir/go.mod" ] || printf ' -dropuse=%s' "$dir"; done)
 WORKDIR /src/pier
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
