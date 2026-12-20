@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/luminyra/dove/nats v0.7.0
 	github.com/luminyra/moor v0.4.1
-	github.com/luminyra/moor/nats v0.2.1
+	github.com/luminyra/moor/nats v0.3.0
 	github.com/luminyra/pier/api v0.1.1
 	github.com/nats-io/nats-server/v2 v2.15.4
 	github.com/nats-io/nats.go v1.56.0

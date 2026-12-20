@@ -2,6 +2,8 @@ package pier
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,5 +140,92 @@ func TestBindRetry(t *testing.T) {
 	}
 	if _, err := New(Config{}); err == nil {
 		t.Fatal("no Conn: want an error")
+	}
+}
+
+// The SDK opens pier's bucket as it is: it neither creates a missing one
+// nor resets the settings that pier's nodes chose.
+func TestBindLeavesBucket(t *testing.T) {
+	ctx := t.Context()
+	nc := startNATS(t, true)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(Config{Conn: nc, Retry: time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Lookup(ctx, "shop", "ada"); !errors.Is(err, jetstream.ErrBucketNotFound) {
+		t.Fatalf("before pier: %v", err)
+	}
+	if _, err := js.KeyValue(ctx, pierapi.DefaultRoutesBucket); !errors.Is(err, jetstream.ErrBucketNotFound) {
+		t.Fatalf("the SDK created the bucket: %v", err)
+	}
+	if _, err := moornats.NewLocator(ctx, moornats.Config{JetStream: js, Bucket: pierapi.DefaultRoutesBucket, MarkerTTL: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Lookup(ctx, "shop", "ada"); err != nil {
+		t.Fatal(err)
+	}
+	kv, err := js.KeyValue(ctx, pierapi.DefaultRoutesBucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := kv.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ttl := status.(*jetstream.KeyValueBucketStatus).StreamInfo().Config.SubjectDeleteMarkerTTL; ttl != time.Minute {
+		t.Fatalf("marker TTL %v: the SDK updated the bucket", ttl)
+	}
+}
+
+// A caller whose context ends neither holds up the others nor fails the
+// bind, which runs once for all of them.
+func TestBindApartFromCallers(t *testing.T) {
+	d, err := New(Config{Conn: &natsgo.Conn{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	var binds atomic.Int32
+	bindErr := make(chan error, 1)
+	d.bind = func(ctx context.Context) (*moornats.Locator, *moor.Router, error) {
+		binds.Add(1)
+		<-release
+		bindErr <- ctx.Err()
+		return &moornats.Locator{}, &moor.Router{}, nil
+	}
+	first, cancelFirst := context.WithCancel(t.Context())
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := d.Router(first)
+		firstDone <- err
+	}()
+	for binds.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	// A second caller waits on the same bind and leaves when its own
+	// context ends.
+	second, cancelSecond := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancelSecond()
+	if _, err := d.Router(second); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second caller: %v", err)
+	}
+	cancelFirst()
+	if err := <-firstDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("first caller: %v", err)
+	}
+	close(release)
+	if err := <-bindErr; err != nil {
+		t.Fatalf("the bind saw the first caller's cancellation: %v", err)
+	}
+	r, err := d.Router(t.Context())
+	if err != nil || r == nil {
+		t.Fatalf("after the bind: %v %v", r, err)
+	}
+	if n := binds.Load(); n != 1 {
+		t.Fatalf("%d binds", n)
 	}
 }

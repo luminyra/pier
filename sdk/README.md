@@ -33,4 +33,6 @@ err = devices.Kick(ctx, pierapi.ReasonSessionEnded, "signed out", pier.User("sho
 | See where a user is connected | `Lookup(ctx, app, user)`, and `Foreground(routes)` |
 | Watch presence, or deliver to routes already looked up | `Locator(ctx)` and `Router(ctx)` |
 
-`New` does not touch NATS. The first call binds a `moor.Router` over pier's route bucket and node inboxes; when that fails, such as before JetStream is up, calls return the failure for `Config.Retry` (five seconds) and then try again, so a backend may start before NATS or pier does.
+`New` does not touch NATS. The first call binds a `moor.Router` over pier's route bucket and node inboxes; when that fails, such as before JetStream is up or before a pier node has created the bucket, calls return the failure for `Config.Retry` (five seconds) and then try again, so a backend may start before NATS or pier does. One bind runs at a time, apart from the callers' contexts and within ten seconds: a caller whose context ends stops waiting without failing the others.
+
+The SDK opens the bucket with `moornats.OpenLocator` and never creates or updates it, so it keeps the replicas and marker TTL that pier's `routes` settings chose, and a backend's NATS user needs only to read the bucket's stream info and keys and publish to the node inboxes, not to manage the stream.

@@ -4,6 +4,15 @@ All notable changes to `github.com/luminyra/pier/sdk` are documented in this fil
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+Released as `sdk/v0.2.0`.
+
+### Changed
+
+- `Devices` opens pier's route bucket with moor/nats v0.3.0's `OpenLocator` instead of `NewLocator`: it no longer creates the bucket or updates it, which reset the replicas that pier's `routes.replicas` chose to one, and a backend's NATS user no longer needs permission to manage the bucket's stream. Until a pier node has created the bucket, calls fail and retry after `Retry` as before JetStream is up.
+- One bind runs at a time, apart from the callers' contexts and within ten seconds. A caller whose context ends stops waiting without holding up or failing the others, and the first caller's cancellation is no longer cached for `Retry`.
+
 ## [0.1.0] - 2026-12-16
 
 Released as `sdk/v0.1.0`.
