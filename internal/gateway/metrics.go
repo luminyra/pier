@@ -2,14 +2,17 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/luminyra/moor"
 	"github.com/luminyra/obs/otelmoor"
 	"github.com/luminyra/obs/telemetry"
+	pier "github.com/luminyra/pier/api"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -32,6 +35,21 @@ func platformLabel(p string) string {
 	return "other"
 }
 
+// maxCodes bounds the distinct backend codes that label metrics; later
+// ones, and codes longer than maxCodeLen, count as codeOther.
+const (
+	maxCodes   = 64
+	maxCodeLen = 64
+	codeOther  = "OTHER"
+)
+
+// pierCodes label metrics as they are.
+var pierCodes = map[string]bool{
+	codeOK: true, pier.CodeInternal: true, pier.CodeUnknownService: true, pier.CodeUnknownCommand: true,
+	pier.CodeBadRequest: true, pier.CodeRateLimited: true, pier.CodeUnavailable: true, pier.CodeTimeout: true,
+	pier.CodeTooLarge: true, pier.CodeUnauthorized: true,
+}
+
 // Metrics records pier's metrics and logs moor's events. The connection
 // metrics are otelmoor's: moor.connections, moor.connections.pending,
 // moor.connection.duration, moor.connection.events and
@@ -42,6 +60,9 @@ type Metrics struct {
 	requests metric.Float64Histogram
 	kicks    metric.Int64Counter
 	webhooks metric.Int64Counter
+
+	mu    sync.Mutex
+	codes map[string]bool // backend codes seen, at most maxCodes
 }
 
 // NewMetrics registers the instruments with mp, nil for none, and observes
@@ -56,13 +77,30 @@ func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.
 	meter := mp.Meter(scope)
 	m := &Metrics{logger: logger, conns: otelmoor.New(telemetry.New(telemetry.WithMeterProvider(mp)),
 		otelmoor.Config{Platforms: slices.Sorted(maps.Keys(platforms)), Stats: stats})}
-	m.requests, _ = meter.Float64Histogram("pier.request.duration", metric.WithUnit("s"),
+	var errRequests, errKicks, errWebhooks error
+	m.requests, errRequests = meter.Float64Histogram("pier.request.duration", metric.WithUnit("s"),
 		metric.WithDescription("Duration of client requests by service and result code."),
 		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10))
-	m.kicks, _ = meter.Int64Counter("pier.kicks",
+	m.kicks, errKicks = meter.Int64Counter("pier.kicks",
 		metric.WithDescription("Kicks that ward's events caused, by event type."))
-	m.webhooks, _ = meter.Int64Counter("pier.webhooks",
+	m.webhooks, errWebhooks = meter.Int64Counter("pier.webhooks",
 		metric.WithDescription("Webhooks received from ward, by HTTP status answered."))
+	if err := errors.Join(errRequests, errKicks, errWebhooks); err != nil {
+		logger.Warn("pier: metric instruments not created", slog.Any("error", err))
+	}
+	// The API returns usable instruments with an error, but a meter
+	// provider may not: fall back to no-op ones.
+	fallback := noop.NewMeterProvider().Meter(scope)
+	if m.requests == nil {
+		m.requests, _ = fallback.Float64Histogram("pier.request.duration")
+	}
+	if m.kicks == nil {
+		m.kicks, _ = fallback.Int64Counter("pier.kicks")
+	}
+	if m.webhooks == nil {
+		m.webhooks, _ = fallback.Int64Counter("pier.webhooks")
+	}
+	m.codes = map[string]bool{}
 	return m
 }
 
@@ -97,7 +135,27 @@ func (m *Metrics) Observe(e moor.Event) {
 }
 
 func (m *Metrics) request(ctx context.Context, service, code string, d time.Duration) {
-	m.requests.Record(ctx, d.Seconds(), metric.WithAttributes(attribute.String("service", service), attribute.String("code", code)))
+	m.requests.Record(ctx, d.Seconds(), metric.WithAttributes(attribute.String("service", service), attribute.String("code", m.codeLabel(code))))
+}
+
+// codeLabel bounds the code label's values: pier's own codes and OK as they
+// are, the first maxCodes backend codes too, and codeOther for the rest.
+func (m *Metrics) codeLabel(code string) string {
+	if pierCodes[code] {
+		return code
+	}
+	if len(code) > maxCodeLen {
+		return codeOther
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.codes[code] {
+		if len(m.codes) >= maxCodes {
+			return codeOther
+		}
+		m.codes[code] = true
+	}
+	return code
 }
 
 func (m *Metrics) kick(ctx context.Context, event string) {

@@ -210,7 +210,7 @@ The client signs in to ward first and gets an access token and a refresh token. 
 
 - Over **TCP**, the first frame is Auth, with the access token as its payload.
 - **Upgrade browser clients before deployment.** The default for `auth.query_parameter` is now `-`. Move clients to Auth frames or set `auth.query_parameter = "access_token"` explicitly for compatibility. Query credentials can appear in access logs.
-- Over **WebSocket**, send the token in an `Authorization: Bearer` header of the upgrade request, or explicitly enable a query parameter with `auth.query_parameter = "access_token"`, or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
+- Over **WebSocket**, send the token in an `Authorization: Bearer` header (the scheme is case-insensitive) of the upgrade request, or explicitly enable a query parameter with `auth.query_parameter = "access_token"`, or open the socket without either and send an Auth frame first. A token in the URL may end up in proxy logs; prefer the Auth frame when you can. An invalid token in the upgrade request is refused with HTTP 401.
 
 pier answers with AuthOK, whose payload holds the idle timeout in milliseconds, the server time and the session ID (ward's `sid`), or with Close reason 1, `unauthorized`. Send nothing else before AuthOK.
 
@@ -380,7 +380,7 @@ In the route bucket, moor's NATS locator keeps keys of letters, digits, `-` and 
 
 `Push` looks up the routes, publishes one message to each node that holds a selected connection, and returns; delivery is at most once. Store every message first and number it per conversation, for example with [ordo](https://github.com/luminyra/ordo), so that clients fill gaps. `devices.Kick(ctx, pier.ReasonSessionEnded, "…", piersdk.User(app, user))` closes connections the same way.
 
-`devices.Lookup(ctx, app, user)` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when `piersdk.Foreground(routes)` is false, send an offline push notification, for example through [bell](https://github.com/luminyra/bell). For presence, `devices.Locator(ctx)` gives moor's locator, whose `Watch` reports every change of every app: a route's `User` is the key, so split it with `pier.SplitUserKey` (app IDs hold no `:`) and skip other apps' routes. A backend that builds its own `moor.Router` over `moornats.NewLocator` and `dovenats.NewDirect` with the same bucket and prefix works too.
+`devices.Lookup(ctx, app, user)` returns the user's routes in that app, with `Platform`, `Session`, `Node` and `Background`: when `piersdk.Foreground(routes)` is false, send an offline push notification, for example through [bell](https://github.com/luminyra/bell). For presence, `devices.Locator(ctx)` gives moor's locator, whose `Watch` reports every change of every app: a route's `User` is the key, so split it with `pier.SplitUserKey` (app IDs hold no `:`) and skip other apps' routes. A backend that builds its own `moor.Router` over `moornats.OpenLocator` and `dovenats.NewDirect` with the same bucket and prefix works too; use `OpenLocator`, not `NewLocator`, which would reset the bucket's replicas to its own.
 
 ### Hearing from ward
 
@@ -426,7 +426,7 @@ Unsigned identity forwarding emits a warning on startup and each configuration r
 | `moor_connection_duration_seconds` | `moor_transport`, `moor_close_reason` | How long connections lasted, by why they ended. |
 | `moor_connection_events_total` | `moor_event`, `moor_close_reason`, `moor_transport` | `connected`, `disconnected`, `refused`, `overflow` and `refresh-failed`. |
 | `moor_messages_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
-| `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's. |
+| `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's; past 64 distinct backend codes, or for one longer than 64 bytes, `OTHER`. |
 | `pier_kicks_total` | `event` | Kicks that ward's events caused, by event type, from NATS or by webhook. |
 | `pier_webhooks_total` | `status` | Webhooks received and the status answered. |
 | `go_*` | | Go runtime memory, allocations, goroutines, GC goal and limits, as the OpenTelemetry conventions name them. |

@@ -72,19 +72,31 @@ func New(o Options) *Gateway {
 // changes. It fails, and changes nothing, when the secret's file cannot be
 // read.
 func (g *Gateway) Apply(cfg *config.Config) error {
-	t := &table{services: map[uint16]service{}}
-	secret, err := cfg.Auth.Identity.Load()
+	commit, err := g.Prepare(cfg)
 	if err != nil {
 		return err
 	}
+	commit()
+	return nil
+}
+
+// Prepare checks cfg and builds what Apply would switch to without
+// switching; commit switches. Use it to apply cfg together with other
+// parts, all or none.
+func (g *Gateway) Prepare(cfg *config.Config) (commit func(), err error) {
+	t := &table{services: map[uint16]service{}}
+	secret, err := cfg.Auth.Identity.Load()
+	if err != nil {
+		return nil, err
+	}
 	if secret != nil {
 		if t.signer, err = pass.NewSigner(pass.SignerConfig{Secret: secret}); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, s := range cfg.Services {
 		if s.ID < 1 || s.ID > math.MaxUint16 {
-			return fmt.Errorf("pier: service %q: id %d is not 1 to 65535", s.Name, s.ID)
+			return nil, fmt.Errorf("pier: service %q: id %d is not 1 to 65535", s.Name, s.ID)
 		}
 		t.services[uint16(s.ID)] = service{name: s.Name, subject: s.SubjectOf(), timeout: s.TimeoutOf()}
 	}
@@ -95,16 +107,17 @@ func (g *Gateway) Apply(cfg *config.Config) error {
 		} else {
 			limiter, err := resil.NewKeyedLimiter(resil.LimiterConfig{Rate: l.Rate, Burst: l.Burst}, l.MaxSessions)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			t.limiter, t.limits = limiter, l
 		}
 	}
-	if t.signer == nil {
-		g.o.Logger.Warn("pier: identity signing disabled")
-	}
-	g.table.Store(t)
-	return nil
+	return func() {
+		if t.signer == nil {
+			g.o.Logger.Warn("pier: identity signing disabled")
+		}
+		g.table.Store(t)
+	}, nil
 }
 
 // IdentitySigning reports the active signing state after a successful Apply.

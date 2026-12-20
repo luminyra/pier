@@ -102,16 +102,25 @@ func NewWebhooks(kicks *Kicks, logger *slog.Logger) *Webhooks {
 
 // Apply switches to the secrets of cfg, which is valid.
 func (w *Webhooks) Apply(cfg config.Webhook) error {
-	if len(cfg.Secrets) == 0 && len(cfg.AppSecrets) == 0 {
-		w.handler.Store(nil)
-		return nil
-	}
-	h, err := ward.Webhook{Events: w.kicks.Events(), Secrets: cfg.Secrets, AppSecrets: cfg.AppSecrets, Logger: w.logger}.Handler()
+	commit, err := w.Prepare(cfg)
 	if err != nil {
 		return err
 	}
-	w.handler.Store(&h)
+	commit()
 	return nil
+}
+
+// Prepare checks cfg and builds the handler that Apply would switch to
+// without switching; commit switches.
+func (w *Webhooks) Prepare(cfg config.Webhook) (commit func(), err error) {
+	if len(cfg.Secrets) == 0 && len(cfg.AppSecrets) == 0 {
+		return func() { w.handler.Store(nil) }, nil
+	}
+	h, err := ward.Webhook{Events: w.kicks.Events(), Secrets: cfg.Secrets, AppSecrets: cfg.AppSecrets, Logger: w.logger}.Handler()
+	if err != nil {
+		return nil, err
+	}
+	return func() { w.handler.Store(&h) }, nil
 }
 
 func (w *Webhooks) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -129,6 +138,9 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func (s *statusRecorder) WriteHeader(status int) {
 	s.status = status

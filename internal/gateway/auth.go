@@ -47,7 +47,7 @@ func (a *Auth) Authenticate(ctx context.Context, h moor.Handshake) (moor.Identit
 	token := string(h.Credentials)
 	if h.Credentials == nil && h.Request != nil {
 		var ok bool
-		if token, ok = strings.CutPrefix(h.Request.Header.Get("Authorization"), "Bearer "); !ok {
+		if token, ok = bearer(h.Request.Header.Get("Authorization")); !ok {
 			if a.QueryParameter != "" {
 				token = h.Request.URL.Query().Get(a.QueryParameter)
 			}
@@ -96,4 +96,14 @@ func (a *Auth) identity(who ward.Identity, claims *seal.Claims) (moor.Identity, 
 		Expires:  claims.ExpiresAt,
 		Attrs:    attrs,
 	}, nil
+}
+
+// bearer returns the token of a Bearer authorization, whose scheme is
+// case-insensitive (RFC 9110).
+func bearer(authorization string) (string, bool) {
+	scheme, token, ok := strings.Cut(authorization, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	return token, true
 }

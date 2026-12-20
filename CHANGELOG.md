@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-20
+
+Released as `v0.9.1`.
+
+### Fixed
+
+- A configuration reload applies whole or not at all: when the gateway refuses it, such as for an unreadable identity secret, the webhook secrets no longer switch anyway.
+- The `Authorization` scheme `Bearer` of a WebSocket upgrade is case-insensitive.
+- `pier_request_duration_seconds` labels at most 64 distinct backend codes, each up to 64 bytes; others count as `OTHER`, which bounds the series a backend can create.
+- A failure to create a metric instrument is logged instead of dropped.
+- The webhook handler's response writer supports `http.ResponseController`.
+
+## [sdk 0.2.0] - 2026-12-20
+
+Released as `sdk/v0.2.0`; see [sdk/CHANGELOG.md](sdk/CHANGELOG.md).
+
 ## [sdk 0.1.1] - 2026-12-19
 
 Released as `sdk/v0.1.1`.

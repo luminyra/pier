@@ -242,7 +242,7 @@ func newService(c *ioc.Container) (*Service, error) {
 	// The services, limits, identity secret and webhook secrets apply at
 	// once; the rest waits for a restart.
 	apply := func(cfg *config.Config) error {
-		return errors.Join(gw.Apply(cfg), webhooks.Apply(cfg.Ward.Webhook))
+		return applyAll(cfg, gw.Prepare, func(cfg *config.Config) (func(), error) { return webhooks.Prepare(cfg.Ward.Webhook) })
 	}
 	if err := apply(cfg.Config); err != nil {
 		return nil, srv.UsageError(err)
@@ -337,4 +337,21 @@ func newService(c *ioc.Container) (*Service, error) {
 		return nil
 	}, nil))
 	return &Service{lifecycle: service}, nil
+}
+
+// applyAll prepares every part for cfg and switches them only when all
+// prepared, so that a configuration applies whole or not at all.
+func applyAll(cfg *config.Config, parts ...func(*config.Config) (func(), error)) error {
+	commits := make([]func(), 0, len(parts))
+	for _, prepare := range parts {
+		commit, err := prepare(cfg)
+		if err != nil {
+			return err
+		}
+		commits = append(commits, commit)
+	}
+	for _, commit := range commits {
+		commit()
+	}
+	return nil
 }

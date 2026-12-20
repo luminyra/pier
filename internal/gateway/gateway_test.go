@@ -325,7 +325,7 @@ func TestWebSocketCredentials(t *testing.T) {
 	token := h.keys.token("gus", app, time.Hour, device("sid-gus", "dev-gus", "web"))
 	base := "ws://" + h.node.WSAddr().String() + "/"
 
-	c, _, err := testclient.WS(t.Context(), base, http.Header{"Authorization": {"Bearer " + token}})
+	c, _, err := testclient.WS(t.Context(), base, http.Header{"Authorization": {"bearer " + token}})
 	if err != nil {
 		t.Fatal(err)
 	}
