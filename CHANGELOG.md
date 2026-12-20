@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-21
+
+Released as `v0.9.2`.
+
+### Changed
+
+- Dependencies are updated to their latest releases. The NATS metrics of ward's event consumer now carry `messaging.destination.template` (obs/oteldove v0.3.0) instead of `messaging.destination.name`; update dashboards and alerts that filter on the old attribute.
+
+### Fixed
+
+- Consul configuration: at least one second passes between blocking queries, and a key over 1 MiB is rejected (conf/consul v0.5.2).
+- Access tokens: a JWKS fetch that runs out of the caller's time reports the keys as unavailable, and a duplicate `kid` sets aside only that key (seal v0.9.1).
+- ward webhooks: an empty or too short secret is rejected instead of verifying (hail v0.9.1 through ward/sdk v0.8.1).
+- NATS: messages with invalid header keys fail permanently instead of retrying (dove/nats v0.7.2); the route locator binds read-only where it only reads (moor/nats v0.3.0).
+- A service component starts at most once (srv v0.8.2).
+- TLS certificates are re-read at once when their files change (mint v0.2.1).
+
+## [sdk 0.2.1] - 2026-12-21
+
+Released as `sdk/v0.2.1`; see [sdk/CHANGELOG.md](sdk/CHANGELOG.md).
+
 ## [0.9.1] - 2026-12-20
 
 Released as `v0.9.1`.

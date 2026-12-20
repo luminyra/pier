@@ -4,6 +4,14 @@ All notable changes to `github.com/luminyra/pier/sdk` are documented in this fil
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+Released as `sdk/v0.2.1`.
+
+### Changed
+
+- Dependencies are updated to their latest releases: dove/nats v0.7.2 fails a request with invalid header keys permanently instead of retrying it.
+
 ## [0.2.0] - 2026-12-20
 
 Released as `sdk/v0.2.0`.
