@@ -226,9 +226,9 @@ nats = { url = %q }
 admin = { disabled = true }
 ward = { events = { group = "pier-test" } }
 `, issuer, appID, w.url, natsURL))
-	waitLog(t, p.log, "trying again")
+	waitLog(t, p.log, "no subscription")
 	publish := wardStream(t, natsURL)
-	waitLog(t, p.log, "consuming ward's events")
+	waitLog(t, p.log, `"msg":"subscribed"`)
 
 	phone, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())
 	if err != nil {
@@ -254,9 +254,8 @@ ward = { events = { group = "pier-test" } }
 	if err := js.DeleteStream(t.Context(), "WARD_EVENTS"); err != nil {
 		t.Fatal(err)
 	}
-	waitLog(t, p.log, "subscribing again")
 	publish = wardStream(t, natsURL)
-	for deadline := time.Now().Add(15 * time.Second); strings.Count(p.log.String(), "consuming ward's events") < 2; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(15 * time.Second); strings.Count(p.log.String(), `"msg":"subscribed"`) < 2; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("not subscribed again\n%s", p.log)
 		}

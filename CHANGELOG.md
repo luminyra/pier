@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- ward's events are consumed with dove/nats's `Subscriber`. A missing or deleted stream is logged as `fetch failed`, with `retry_in`, and a new subscription as `subscribed`, in place of pier's own messages; change log alerts that match those. The durable, its subject and where it starts are the same.
+- A kick by ward's events that is still running at shutdown may take all of `lifecycle.shutdown_timeout`, in parallel with the drain of the connections, instead of 5 seconds before it.
+- Violations of the configuration under `auth.jwks` and `tls` name the setting itself, such as `auth.jwks.ttl`. `auth.issuer` and `auth.jwks_url` refuse URLs with user information or over 2048 bytes. At most 100 violations are listed.
+
+### Fixed
+
+- An event of ward's whose data does not have the form of its type is dropped with a log entry instead of redelivered without end (ward/sdk).
+
 ## [0.9.4] - 2026-12-22
 
 Released as `v0.9.4`.

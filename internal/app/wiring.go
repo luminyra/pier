@@ -301,7 +301,17 @@ func newService(c *ioc.Container) (*Service, error) {
 	if id := c.Need[*workload.Identity](); id != nil {
 		service.Add(srv.Worker("identity", id.Run))
 	}
-	service.Add(srv.Serve("moor", server))
+	connections := srv.Serve("moor", server)
+	if events := cfg.Ward.Events; !events.Disabled {
+		consumer, err := newEventConsumer(c.Need[jetstream.JetStream](), events, kicks.Events(), ins, logger)
+		if err != nil {
+			return nil, fmt.Errorf("ward's events: %w", err)
+		}
+		// Stopped at once, so that a kick under way takes no time from the
+		// drain of the connections.
+		connections = srv.Together(connections, srv.Serve("ward-events", consumer))
+	}
+	service.Add(connections)
 	if hook := cfg.Ward.Webhook; hook.Address != "" {
 		mux := http.NewServeMux()
 		mux.Handle(hook.Path, webhooks)
@@ -313,11 +323,6 @@ func newService(c *ioc.Container) (*Service, error) {
 		})
 		servers["webhook"] = hooks.Addr
 		service.Add(srv.Serve("webhook", hooks))
-	}
-	if events := cfg.Ward.Events; !events.Disabled {
-		service.Add(srv.Worker("ward-events", consumeEvents(eventSource{
-			js: c.Need[jetstream.JetStream](), cfg: events, ins: ins, logger: logger,
-		}, kicks.Events())))
 	}
 	service.Add(srv.Worker("config", live.Run))
 	if announcer != nil {
