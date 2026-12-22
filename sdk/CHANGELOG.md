@@ -4,6 +4,14 @@ All notable changes to `github.com/luminyra/pier/sdk` are documented in this fil
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-22
+
+Released as `sdk/v0.2.2`.
+
+### Fixed
+
+- Requires dove/nats v0.7.3: a connection opened with `nats.Connect` keeps reconnecting while the server refuses its credentials.
+
 ## [0.2.1] - 2026-12-21
 
 Released as `sdk/v0.2.1`.

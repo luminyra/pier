@@ -3,7 +3,7 @@ module github.com/luminyra/pier/sdk
 go 1.27.0
 
 require (
-	github.com/luminyra/dove/nats v0.7.2
+	github.com/luminyra/dove/nats v0.7.3
 	github.com/luminyra/moor v0.4.1
 	github.com/luminyra/moor/nats v0.3.0
 	github.com/luminyra/pier/api v0.1.1
