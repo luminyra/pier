@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-22
+
+Released as `v0.9.3`.
+
+### Security
+
+- Requires seal v0.9.2, which keeps service tokens on the origin they were sent to when a redirect leaves it.
+
+### Changed
+
+- The `http.server.*` metrics no longer carry `server.address` and `server.port`, which came from the client's `Host` header: update dashboards and alert rules that use them (obs/telemetry v0.9.0).
+
+### Fixed
+
+- A NATS connection survives refused credentials, such as during a rotation, instead of closing for good. Consumers whose durable or stream was deleted stop with an error, which ends pier so that it subscribes again on restart, instead of idling unnoticed (dove/nats v0.7.3).
+
 ## [0.9.2] - 2026-12-21
 
 Released as `v0.9.2`.
