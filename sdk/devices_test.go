@@ -46,7 +46,7 @@ func TestDevices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sub.Unsubscribe()
+	defer func() { _ = sub.Unsubscribe() }()
 
 	// pier's node registers the routes of its connections.
 	js, err := jetstream.New(nc)
@@ -125,17 +125,17 @@ func TestBindRetry(t *testing.T) {
 		t.Fatal("push without JetStream: want an error")
 	}
 	first := d.err
-	if _, err := d.Lookup(ctx, "shop", "ada"); err != first {
+	if _, err := d.Lookup(ctx, "shop", "ada"); !errors.Is(err, first) {
 		t.Fatalf("within Retry: want the same error, got %v", err)
 	}
-	if err := d.Kick(ctx, 0, "", User("shop", "ada")); err != first {
+	if err := d.Kick(ctx, 0, "", User("shop", "ada")); !errors.Is(err, first) {
 		t.Fatalf("kick within Retry: %v", err)
 	}
-	if _, err := d.Locator(ctx); err != first {
+	if _, err := d.Locator(ctx); !errors.Is(err, first) {
 		t.Fatalf("locator within Retry: %v", err)
 	}
 	now = now.Add(time.Minute)
-	if _, err := d.Router(ctx); err == nil || err == first {
+	if _, err := d.Router(ctx); err == nil || errors.Is(err, first) {
 		t.Fatalf("after Retry: want a new attempt, got %v", err)
 	}
 	if _, err := New(Config{}); err == nil {
