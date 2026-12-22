@@ -20,6 +20,8 @@ import (
 	"github.com/luminyra/pier/internal/app"
 	"github.com/luminyra/pier/internal/testclient"
 	"github.com/luminyra/ward/event"
+	natsgo "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 func run(t *testing.T, config string, env map[string]string) error {
@@ -240,5 +242,35 @@ ward = { events = { group = "pier-test" } }
 	f, err := phone.Next(moor.KindClose)
 	if reason, _ := moor.ParseClose(f.Payload); err != nil || reason != moor.Reason(pierapi.ReasonUserDisabled) {
 		t.Fatalf("disabled: %d %v", reason, err)
+	}
+
+	// pier serves on when the stream is deleted, and subscribes again.
+	nc, err := natsgo.Connect(natsURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, _ := jetstream.New(nc)
+	if err := js.DeleteStream(t.Context(), "WARD_EVENTS"); err != nil {
+		t.Fatal(err)
+	}
+	waitLog(t, p.log, "subscribing again")
+	publish = wardStream(t, natsURL)
+	for deadline := time.Now().Add(15 * time.Second); strings.Count(p.log.String(), "consuming ward's events") < 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not subscribed again\n%s", p.log)
+		}
+	}
+	phone, err = testclient.TCP(t.Context(), p.addrs["tcp"].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer phone.Discard()
+	if err := phone.Auth(w.token("al", "sid-a", "dev-a", "android", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	publish("evt_10", event.UserUpdated, event.UserData{AppID: appID, User: event.User{UserID: "al", Disabled: true}})
+	if _, err := phone.Next(moor.KindClose); err != nil {
+		t.Fatalf("disabled after the stream was made anew: %v", err)
 	}
 }

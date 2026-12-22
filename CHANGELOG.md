@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-22
+
+Released as `v0.9.4`.
+
+### Fixed
+
+- An event of ward's that cannot be handled, as while the registry is unreachable, is redelivered until it is, up to five minutes apart. It was dropped after 5 deliveries, so an outage could leave a disabled user connected.
+- pier subscribes again when ward's stream or its consumer is deleted, instead of ending the process.
+
 ## [0.9.3] - 2026-12-22
 
 Released as `v0.9.3`.
