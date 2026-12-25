@@ -4,12 +4,12 @@ go 1.27.0
 
 require (
 	github.com/luminyra/codec v0.7.1-0.20261225164310-46bae9676e8c
-	github.com/luminyra/conf v0.6.1-0.20261225162657-6da6f5c34564
+	github.com/luminyra/conf v0.6.1-0.20261225175247-f4a19684f57d
 	github.com/luminyra/conf/consul v0.6.0
 	github.com/luminyra/disc v0.6.0
 	github.com/luminyra/disc/consul v0.6.0
 	github.com/luminyra/dove v0.6.0
-	github.com/luminyra/dove/nats v0.9.1-0.20261225164031-edb349e68197
+	github.com/luminyra/dove/nats v0.9.1-0.20261225175347-7bd5342e9098
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/ioc v0.4.1
@@ -18,7 +18,7 @@ require (
 	github.com/luminyra/moor/nats v0.3.0
 	github.com/luminyra/obs/oteldove v0.3.1
 	github.com/luminyra/obs/otelmoor v0.1.2
-	github.com/luminyra/obs/telemetry v0.10.0
+	github.com/luminyra/obs/telemetry v0.10.1-0.20261225174152-d5a84b641bb4
 	github.com/luminyra/pier/api v0.1.1
 	github.com/luminyra/resil v0.8.0
 	github.com/luminyra/seal v0.10.0
