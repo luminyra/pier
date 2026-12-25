@@ -20,7 +20,7 @@ type Kicker interface {
 }
 
 // Kicks closes the connections of the sessions that ward ends and of the
-// users it deletes or disables, on every node, as ward's events tell: over
+// users and machines it deletes or disables, on every node, as ward's events tell: over
 // NATS, through Events with ward.NewConsumer, or by webhook, through
 // Webhooks.
 type Kicks struct {
@@ -44,7 +44,7 @@ func NewKicks(kicker Kicker, apps []string, metrics *Metrics, logger *slog.Logge
 // Events are the functions that act on ward's events. A failed kick returns
 // its error, so that the event comes again; kicks are idempotent.
 func (k *Kicks) Events() ward.Events {
-	return ward.Events{User: k.user, SessionEnded: k.sessionEnded}
+	return ward.Events{User: k.user, Machine: k.machine, SessionEnded: k.sessionEnded}
 }
 
 // sessionEnded closes the session's connections. Connections are keyed by
@@ -70,6 +70,22 @@ func (k *Kicks) user(ctx context.Context, m event.Message[event.UserData]) error
 		return k.kick(ctx, m.Type, moor.Reason(pier.ReasonUserDeleted), "user deleted", d.AppID, d.User.UserID, "")
 	case m.Type == event.UserUpdated && d.User.Disabled:
 		return k.kick(ctx, m.Type, moor.Reason(pier.ReasonUserDisabled), "user disabled", d.AppID, d.User.UserID, "")
+	}
+	return nil
+}
+
+// machine does for a machine, such as an agent, what user does for a user.
+// Its connections are keyed by its ID in the same way.
+func (k *Kicks) machine(ctx context.Context, m event.Message[event.MachineData]) error {
+	d := m.Data
+	if !slices.Contains(k.apps, d.AppID) || d.Machine.MachineID == "" {
+		return nil
+	}
+	switch {
+	case m.Type == event.MachineDeleted:
+		return k.kick(ctx, m.Type, moor.Reason(pier.ReasonUserDeleted), "machine deleted", d.AppID, d.Machine.MachineID, "")
+	case m.Type == event.MachineUpdated && d.Machine.Disabled:
+		return k.kick(ctx, m.Type, moor.Reason(pier.ReasonUserDisabled), "machine disabled", d.AppID, d.Machine.MachineID, "")
 	}
 	return nil
 }

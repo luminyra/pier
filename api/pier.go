@@ -204,8 +204,8 @@ const (
 	// ended; the text is "session ended: " and ward's reason, such as
 	// logout or password_changed.
 	ReasonSessionEnded uint16 = 500
-	// ReasonUserDeleted closes every connection of a deleted user.
+	// ReasonUserDeleted closes every connection of a deleted user or machine.
 	ReasonUserDeleted uint16 = 501
-	// ReasonUserDisabled closes every connection of a disabled user.
+	// ReasonUserDisabled closes every connection of a disabled user or machine.
 	ReasonUserDisabled uint16 = 502
 )

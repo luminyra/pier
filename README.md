@@ -278,8 +278,8 @@ pier closes a connection with a Close frame whose payload is a 2-byte reason and
 | 8 | idle | yes | Reconnect, and ping more often. |
 | 9 | protocol | no | Report a bug; the client broke the frame format. |
 | 500 | session ended | no | Sign in again. ward ended the session; the text is `session ended: ` and ward's reason, such as `logout`, `revoked`, `password_changed` or `user_disabled`. |
-| 501 | user deleted | no | Sign out; the account is gone. |
-| 502 | user disabled | no | Sign out; the operator disabled the account. |
+| 501 | user or machine deleted | no | Sign out; the account is gone. |
+| 502 | user or machine disabled | no | Sign out; the operator disabled the account. |
 
 Treat other reasons from 10 to 99 and from 500 to 999 as terminal, and those from 100 to 499 as "reconnect with backoff".
 
@@ -391,15 +391,16 @@ pier closes connections when ward ends what they stand for, on every node, by th
 | `session.ended` | The session's connections, with reason 500 and ward's reason in the text. |
 | `user.deleted` | All of the user's connections to the app, with reason 501. |
 | `user.updated` with `disabled: true` | All of the user's connections to the app, with reason 502. |
+| `machine.deleted`, `machine.updated` with `disabled: true` | All connections of the machine, such as an agent, to the app, with the same reasons. |
 
 An event never closes another app's connections. Apps that share a pool of users each hear of every change to its users, so a user deleted or disabled in the pool gets one event per app, and each closes that app's connections. Events may come twice; closing a closed session does nothing.
 
 **From NATS** (recommended). With its `nats` setting, ward publishes every event to the JetStream stream `WARD_EVENTS`, on `ward.events.<app>.<type>`. Point ward at pier's NATS cluster, and pier's nodes consume the stream through one durable consumer that they share (`ward.events.group`), so one node acts on each event, from the moment the consumer is first created. pier starts without the stream and consumes it once ward has created it, also after the stream was deleted. An event that fails is redelivered until it is handled, up to five minutes apart. pier's NATS user needs to read the stream and create its consumer; `ward.events.disabled: true` turns this off.
 
-**By webhook.** For a ward that does not publish to NATS, give pier a webhook listener, reachable from ward only, and create a webhook for it in each app, or one for every app, taking the `session.ended` and `user.*` events:
+**By webhook.** For a ward that does not publish to NATS, give pier a webhook listener, reachable from ward only, and create a webhook for it in each app, or one for every app, taking the `session.ended`, `user.*` and `machine.*` events:
 
 ```sh
-curl -s "${admin[@]}" -d '{"url":"http://pier.chat.svc:8080/hooks/ward","eventTypes":["session.ended","user.*"]}' "$base/v1/apps/${app}/webhooks"
+curl -s "${admin[@]}" -d '{"url":"http://pier.chat.svc:8080/hooks/ward","eventTypes":["session.ended","user.*","machine.*"]}' "$base/v1/apps/${app}/webhooks"
 # {"webhook":{...},"secret":"whsec_..."}
 ```
 

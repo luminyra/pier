@@ -492,6 +492,23 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("phone after the other app's kick %+v, %v", f, err)
 	}
 	<-be.seen
+
+	// ward deletes a machine of the app, which has a connection of its own.
+	const machine = "machine_0b6f0e7a-6c1d-4d6e-9c51-2f0a3b1c4d5e"
+	agent, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agent.Discard()
+	if err := agent.Auth(w.token(machine, "sid-4", "", "", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	publish("evt_3", event.MachineDeleted, event.MachineData{AppID: appID, UserID: machine, Machine: event.Machine{MachineID: machine}})
+	f, err = agent.Next(moor.KindClose)
+	if reason, text := moor.ParseClose(f.Payload); err != nil || reason != moor.Reason(pierapi.ReasonUserDeleted) || text != "machine deleted" {
+		t.Fatalf("agent: %d %q %v", reason, text, err)
+	}
+
 	// A webhook of the app itself is acted on: no session sid-9 is open.
 	if status := post(strings.ReplaceAll(strings.Replace(body, "user.deleted", "session.ended", 1), otherApp, appID)); status != http.StatusNoContent {
 		t.Fatalf("webhook: %d", status)

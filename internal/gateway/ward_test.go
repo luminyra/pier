@@ -31,7 +31,17 @@ func TestKicks(t *testing.T) {
 		return events.User(ctx, event.Message[event.UserData]{Type: t,
 			Data: event.UserData{AppID: app, User: event.User{UserID: user, Disabled: disabled}}})
 	}
+	machine := func(t event.Type, app, id string, disabled bool) error {
+		return events.Machine(ctx, event.Message[event.MachineData]{Type: t,
+			Data: event.MachineData{AppID: app, UserID: id, Machine: event.Machine{MachineID: id, Disabled: disabled}}})
+	}
 	for i, err := range []error{
+		machine(event.MachineDeleted, app, "machine_1", false),
+		machine(event.MachineUpdated, app, "machine_2", true),
+		machine(event.MachineUpdated, app, "machine_3", false),
+		machine(event.MachineCreated, app, "machine_4", false),
+		machine(event.MachineDeleted, "app-9", "machine_5", false),
+		machine(event.MachineDeleted, app, "", false),
 		session(app, "u1", "s1", event.ReasonLogout),
 		user(event.UserDeleted, app, "u2", false),
 		user(event.UserDeleted, other, "u2", false),
@@ -52,10 +62,12 @@ func TestKicks(t *testing.T) {
 	}
 	// Each app's event closes only that app's connections of the user.
 	want := map[string]kick{
-		"app-1:u1": {moor.Reason(pier.ReasonSessionEnded), "session ended: logout", moor.Target{User: "app-1:u1", Session: "s1"}},
-		"app-1:u2": {moor.Reason(pier.ReasonUserDeleted), "user deleted", moor.Target{User: "app-1:u2"}},
-		"app-2:u2": {moor.Reason(pier.ReasonUserDeleted), "user deleted", moor.Target{User: "app-2:u2"}},
-		"app-1:u3": {moor.Reason(pier.ReasonUserDisabled), "user disabled", moor.Target{User: "app-1:u3"}},
+		"app-1:u1":        {moor.Reason(pier.ReasonSessionEnded), "session ended: logout", moor.Target{User: "app-1:u1", Session: "s1"}},
+		"app-1:u2":        {moor.Reason(pier.ReasonUserDeleted), "user deleted", moor.Target{User: "app-1:u2"}},
+		"app-2:u2":        {moor.Reason(pier.ReasonUserDeleted), "user deleted", moor.Target{User: "app-2:u2"}},
+		"app-1:machine_1": {moor.Reason(pier.ReasonUserDeleted), "machine deleted", moor.Target{User: "app-1:machine_1"}},
+		"app-1:machine_2": {moor.Reason(pier.ReasonUserDisabled), "machine disabled", moor.Target{User: "app-1:machine_2"}},
+		"app-1:u3":        {moor.Reason(pier.ReasonUserDisabled), "user disabled", moor.Target{User: "app-1:u3"}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("kicks %+v", got)

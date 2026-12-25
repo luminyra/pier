@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `nats.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
 - `pier check` finds a malformed `nats.url`, such as a host name alone, and so does the start, before it connects to anything. Until now only the attempt to connect did.
 
+### Fixed
+
+- When ward deletes or disables a machine, pier closes its connections, as it does those of a user, with reason 501 or 502. A webhook of ward's for pier has to take the `machine.*` events too.
+
 ## [0.10.0] - 2026-12-23
 
 Released as `v0.10.0`.
