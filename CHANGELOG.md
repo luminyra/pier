@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - pier is built with a ward SDK that knows the app in the subjects of ward's events, `ward.events.<app>.<type>`. The durable consumer and its filter, `ward.events.>`, are the same, and take a ward of before and after.
 
+### Security
+
+- An error about the configuration no longer quotes a value that is malformed or lacks its quotation marks, which may be a secret, and one about `nats.url` does not quote the address, which may hold a password.
+
 ## [0.10.0] - 2026-12-23
 
 Released as `v0.10.0`.
