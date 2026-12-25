@@ -66,6 +66,12 @@ func TestDecodeStrict(t *testing.T) {
 	}
 }
 
+func TestNATSHost(t *testing.T) {
+	if _, err := load(t, minimal+"\nnats = { url = \"nats\" }\n", nil); err == nil || !strings.Contains(err.Error(), "nats.url") {
+		t.Errorf("a host alone: %v", err)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	bad := minimal + `
 node = "a.b"

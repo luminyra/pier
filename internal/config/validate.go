@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal/box"
 	"github.com/luminyra/veto"
@@ -164,6 +165,7 @@ func (c *Config) validateNATS(p *veto.Collector) {
 	if n.URL == "" {
 		p.Addf("nats.url", "is required")
 	}
+	p.Check("nats.url", dovenats.CheckURL(n.URL))
 	if !ValidSubject(n.RPCPrefix) {
 		p.Addf("nats.rpc_prefix", "must be a NATS subject without wildcards")
 	}
