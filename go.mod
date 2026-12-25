@@ -23,7 +23,7 @@ require (
 	github.com/luminyra/resil v0.8.0
 	github.com/luminyra/seal v0.10.0
 	github.com/luminyra/sl v0.7.1
-	github.com/luminyra/srv v0.9.0
+	github.com/luminyra/srv v0.10.0
 	github.com/luminyra/trans/ws v0.5.1
 	github.com/luminyra/veto v0.4.0
 	github.com/luminyra/ward/event v0.4.1-0.20261225132453-ebb39f879226
