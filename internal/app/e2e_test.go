@@ -279,8 +279,16 @@ func wardStream(t testing.TB, natsURL string) func(id string, t event.Type, data
 		if err != nil {
 			t.Fatal(err)
 		}
+		var about struct {
+			Data struct {
+				AppID string `json:"appId"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &about); err != nil {
+			t.Fatal(err)
+		}
 		if err := publisher.Publish(context.Background(), dove.Message{
-			Topic: event.Subject("", typ), ID: id, Payload: body, Headers: map[string]string{event.HeaderType: string(typ)},
+			Topic: event.Subject("", about.Data.AppID, typ), ID: id, Payload: body, Headers: map[string]string{event.HeaderType: string(typ)},
 		}); err != nil {
 			t.Fatal(err)
 		}
