@@ -99,7 +99,7 @@ type Identity struct {
 // NATS is the connection to the NATS cluster that carries requests, pushes
 // and routes.
 type NATS struct {
-	URL string `toml:"url" env:"URL" default:"nats://127.0.0.1:4222"`
+	URL string `toml:"url" env:"URL" default:"nats://127.0.0.1:4222" secret:"true"`
 	// CredsFile is a NATS credentials file (JWT and NKey seed).
 	CredsFile string `toml:"creds_file" env:"CREDS_FILE"`
 	// RPCPrefix comes before each service's subject: requests go to
