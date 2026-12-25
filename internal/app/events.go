@@ -24,7 +24,7 @@ func newEventConsumer(js jetstream.JetStream, cfg config.Events, events ward.Eve
 	src, err := dovenats.NewSubscriber(dovenats.Config{
 		JS: js, Stream: cfg.Stream,
 		Consumer: func(c *jetstream.ConsumerConfig) { c.DeliverPolicy = jetstream.DeliverNewPolicy },
-	}, dovenats.Subscription{Topic: ward.Subjects(cfg.SubjectPrefix), Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
+	}, dovenats.Subscription{Topic: ward.Subjects(cfg.SubjectPrefix, ""), Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
 	if err != nil {
 		return nil, err
 	}
