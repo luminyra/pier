@@ -37,6 +37,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.Listen.TCP != ":7000" || cfg.Listen.WS != ":7001" || cfg.NATS.RPCPrefix != "im.rpc" || cfg.NATS.PushPrefix != "im.push" ||
 		cfg.Routes.Bucket != "moor_routes" || cfg.Limits.Rate != 20 || cfg.Ward.Webhook.Path != "/hooks/ward" || cfg.Admin.Address != "127.0.0.1:9901" ||
 		cfg.Auth.QueryParameter != "-" || cfg.Connections.MaxFrameBytes != 65536 ||
+		cfg.Connections.MaxTotal != 10000 || cfg.Connections.MaxWaitingPerSource != 20 || cfg.Connections.MaxPerSource != 200 || cfg.Connections.MaxPerUser != 10 ||
 		cfg.Ward.Events.Stream != "WARD_EVENTS" || cfg.Ward.Events.SubjectPrefix != event.DefaultSubjectPrefix || cfg.Ward.Events.Group != "pier" || cfg.Ward.Events.Disabled {
 		t.Fatalf("defaults: %+v", cfg)
 	}
@@ -75,11 +76,11 @@ func TestNATSHost(t *testing.T) {
 func TestValidate(t *testing.T) {
 	bad := minimal + `
 node = "a.b"
-listen = { tcp = "nope", ws = "", allowed_origins = ["*", "https://app.example.com", "app.example.com"] }
+listen = { tcp = "nope", ws = "", allowed_origins = ["*", "https://app.example.com", "app.example.com"], trusted_proxies = ["127.0.0.1", "quay"] }
 tls = { reload_interval = "1s" }
 nats = { rpc_prefix = "im.*", push_prefix = "im.*" }
 routes = { bucket = "a.b", replicas = 9, ttl = "-1s" }
-connections = { idle_timeout = "-1s", max_frame_bytes = -1, queue_size = -1, max_concurrency = -1, handler_timeout = "2s" }
+connections = { idle_timeout = "-1s", max_frame_bytes = -1, queue_size = -1, max_concurrency = -1, handler_timeout = "2s", max_total = -1, max_waiting_per_source = -1, max_per_source = -1, max_per_user = -1 }
 drain = { rate = -1 }
 services = [{ id = 0, name = "chat" }, { id = 1, name = "chat", subject = "a b", timeout = "3s" }, { id = 1, name = "" }]
 limits = { rate = 1, burst = -1, max_sessions = 0 }
@@ -90,7 +91,7 @@ ward = { events = { stream = "a.b", subject_prefix = "ward.>", group = "x y" }, 
 		t.Fatal("accepted")
 	}
 	for _, field := range []string{"node", "listen.tcp", "allowed_origins[2]", "tls", "rpc_prefix", "push_prefix", "routes.bucket", "routes.replicas",
-		"routes.ttl", "idle_timeout", "max_frame_bytes", "queue_size", "max_concurrency", "drain.rate", "services[0].id",
+		"routes.ttl", "idle_timeout", "max_frame_bytes", "queue_size", "max_concurrency", "max_total", "max_waiting_per_source", "max_per_source", "max_per_user", "trusted_proxies[1]", "drain.rate", "services[0].id",
 		"services[1].name", "services[1].subject", "services[1].timeout", "services[2].id", "services[2].name", "limits",
 		"max_sessions", "ward.events.stream", "ward.events.subject_prefix", "ward.events.group",
 		"ward.webhook.address", "ward.webhook.path", "ward.webhook.secrets", "ward.webhook.app_secrets.app-9"} {

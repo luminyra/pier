@@ -273,3 +273,54 @@ ward = { events = { group = "pier-test" } }
 		t.Fatalf("disabled after the stream was made anew: %v", err)
 	}
 }
+
+// TestConnectionLimits runs pier as behind a gateway, whose word on where a
+// connection comes from is taken.
+func TestConnectionLimits(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	p := startPier(t, fmt.Sprintf(`
+listen = { tcp = "", ws = "127.0.0.1:0", trusted_proxies = ["127.0.0.1"] }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { address = "127.0.0.1:0" }
+connections = { max_waiting_per_source = 1, max_per_user = 1 }
+`, issuer, appID, w.url, natsURL))
+	from := func(ip string) (*testclient.Client, int, error) {
+		return testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/", http.Header{"Identity-Client-Ip": {ip}, "X-Forwarded-For": {"198.51.100.1"}})
+	}
+	one, _, err := from("192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, status, err := from("192.0.2.1"); err == nil || status != http.StatusTooManyRequests {
+		t.Fatalf("a second that waits: %d %v", status, err)
+	}
+	if err := one.Auth(w.token("ada", "sid-1", "dev-1", "ios", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	two, _, err := from("192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer two.Discard()
+	if reason, ok := testclient.ClosedReason(two.Auth(w.token("ada", "sid-2", "dev-2", "ios", time.Hour))); !ok || reason != moor.ReasonOverloaded {
+		t.Fatalf("a second device: %v %v", reason, ok)
+	}
+	admin := "http://" + p.addrs["admin"].String()
+	one.Discard()
+	two.Discard()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, body := get(t, admin+"/status"); strings.Contains(body, `"admission":{"total":0,"waiting":0,"sources":0,"users":0}`) {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("places not given back: %s", body)
+		}
+	}
+	if _, body := get(t, admin+"/metrics"); !strings.Contains(body, `reason="waiting"`) || !strings.Contains(body, `reason="user"`) || !strings.Contains(body, `moor_close_reason="overloaded"`) {
+		t.Fatalf("metrics:\n%s", body)
+	}
+	if n := strings.Count(p.log.String(), "connections refused"); n != 1 {
+		t.Fatalf("%d lines of refusals", n)
+	}
+}

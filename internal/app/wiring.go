@@ -21,6 +21,7 @@ import (
 	moornats "github.com/luminyra/moor/nats"
 	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/pier/internal/admission"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/pier/internal/gateway"
 	"github.com/luminyra/seal/workload"
@@ -209,10 +210,6 @@ func newService(c *ioc.Container) (*Service, error) {
 	nc := c.Need[natsConn]().Conn
 
 	server := &moor.Server{
-		Auth:           &gateway.Auth{Verifier: verifier, Apps: cfg.Auth.Apps, QueryParameter: queryParameter(cfg.Auth.QueryParameter)},
-		ListenTCP:      cfg.Listen.TCP,
-		ListenWS:       cfg.Listen.WS,
-		TLSConfig:      listen.config,
 		CheckOrigin:    checkOrigin(cfg.Listen.AllowedOrigins),
 		Node:           node,
 		Locator:        c.Need[*moornats.Locator](),
@@ -232,6 +229,15 @@ func newService(c *ioc.Container) (*Service, error) {
 	}
 	metrics := gateway.NewMetrics(ins.MeterProvider(), logger, server.Stats)
 	server.Observe = metrics.Observe
+	// The listeners are the front's, which counts the connections.
+	proxies, _ := admission.ParseProxies(cfg.Listen.TrustedProxies) // validated
+	k := cfg.Connections
+	front := admission.New(server, admission.Config{
+		TCP: cfg.Listen.TCP, WS: cfg.Listen.WS, TLS: listen.config, Proxies: proxies, AuthTimeout: k.AuthTimeout,
+		Limits:  admission.Limits{Total: k.MaxTotal, WaitingPerSource: k.MaxWaitingPerSource, PerSource: k.MaxPerSource, PerUser: k.MaxPerUser},
+		Refused: metrics.Refused, Logger: logger,
+	})
+	server.Auth = front.Guard(&gateway.Auth{Verifier: verifier, Apps: cfg.Auth.Apps, QueryParameter: queryParameter(cfg.Auth.QueryParameter)})
 	gw := gateway.New(gateway.Options{
 		Node: node, Requester: oteldove.Requester(ins, c.Need[*dovenats.Exchange]()), Metrics: metrics, Logger: logger,
 	})
@@ -285,10 +291,10 @@ func newService(c *ioc.Container) (*Service, error) {
 		return nil
 	})
 
-	servers := map[string]func() net.Addr{"tcp": server.TCPAddr, "ws": server.WSAddr}
+	servers := map[string]func() net.Addr{"tcp": front.TCPAddr, "ws": front.WSAddr}
 	if !cfg.Admin.Disabled {
 		admin := srv.HTTP(cfg.Admin.Address, &http.Server{
-			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, status(server, node, w.options.Version, live, gw.IdentitySigning)),
+			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, status(front, node, w.options.Version, live, gw.IdentitySigning)),
 			ReadHeaderTimeout: readHeaderTimeout,
 			IdleTimeout:       idleTimeout,
 		})
@@ -301,7 +307,7 @@ func newService(c *ioc.Container) (*Service, error) {
 	if id := c.Need[*workload.Identity](); id != nil {
 		service.Add(srv.Worker("identity", id.Run))
 	}
-	connections := srv.Serve("moor", server)
+	connections := srv.Serve("moor", front)
 	if events := cfg.Ward.Events; !events.Disabled {
 		consumer, err := newEventConsumer(c.Need[jetstream.JetStream](), events, kicks.Events(), ins, logger)
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	dovenats "github.com/luminyra/dove/nats"
+	"github.com/luminyra/pier/internal/admission"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal/box"
 	"github.com/luminyra/veto"
@@ -70,6 +71,9 @@ func (c *Config) validateListen(p *veto.Collector) {
 		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Host == "" || u.Path != "" {
 			p.Addf(at("listen.allowed_origins", i), `must be "*" or scheme://host[:port], got %q`, o)
 		}
+	}
+	if _, bad := admission.ParseProxies(l.TrustedProxies); bad >= 0 {
+		p.Addf(at("listen.trusted_proxies", bad), "must be an address or CIDR prefix")
 	}
 	if t := c.TLS; t != nil {
 		p.Check("tls", t.Validate())
@@ -198,6 +202,14 @@ func (c *Config) validateConnections(p *veto.Collector) {
 	}
 	if k.MaxConcurrency < 0 {
 		p.Addf("connections.max_concurrency", "must not be negative")
+	}
+	for _, l := range []struct {
+		name string
+		n    int
+	}{{"max_total", k.MaxTotal}, {"max_waiting_per_source", k.MaxWaitingPerSource}, {"max_per_source", k.MaxPerSource}, {"max_per_user", k.MaxPerUser}} {
+		if l.n < 0 {
+			p.Addf("connections."+l.name, "must not be negative; 0 is no limit")
+		}
 	}
 	if c.Drain.Rate < 0 {
 		p.Addf("drain.rate", "must not be negative")

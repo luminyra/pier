@@ -59,6 +59,11 @@ type Listen struct {
 	// an Origin, as native apps send, and same-origin requests are always
 	// allowed.
 	AllowedOrigins []string `toml:"allowed_origins" env:"ALLOWED_ORIGINS"`
+	// TrustedProxies are the addresses and CIDR prefixes of gateways in
+	// front of the WebSocket listener, such as quay. Of a request of
+	// theirs, the Identity-Client-Ip header says which client it is of, and
+	// one without it is refused. Of any other peer the header is ignored.
+	TrustedProxies []string `toml:"trusted_proxies" env:"TRUSTED_PROXIES"`
 }
 
 // Auth verifies ward's access tokens with ward's SDK, and signs the identity
@@ -119,7 +124,8 @@ type Routes struct {
 	TTL time.Duration `toml:"ttl" env:"TTL" default:"2m"`
 }
 
-// Connections tunes moor. Zero values select moor's defaults.
+// Connections tunes moor, where zero values select its defaults, and bounds
+// how many connections there are, where zero is no limit.
 type Connections struct {
 	IdleTimeout    time.Duration `toml:"idle_timeout" env:"IDLE_TIMEOUT" default:"90s"`
 	AuthTimeout    time.Duration `toml:"auth_timeout" env:"AUTH_TIMEOUT" default:"10s"`
@@ -128,6 +134,16 @@ type Connections struct {
 	MaxFrameBytes  int           `toml:"max_frame_bytes" env:"MAX_FRAME_BYTES" default:"65536"`
 	QueueSize      int           `toml:"queue_size" env:"QUEUE_SIZE" default:"256"`
 	MaxConcurrency int           `toml:"max_concurrency" env:"MAX_CONCURRENCY"`
+	// MaxTotal bounds the connections of this node, signed in or not.
+	MaxTotal int `toml:"max_total" env:"MAX_TOTAL" default:"10000"`
+	// MaxWaitingPerSource bounds the connections of one source that have
+	// not signed in yet. A source is an IPv4 address or an IPv6 /64.
+	MaxWaitingPerSource int `toml:"max_waiting_per_source" env:"MAX_WAITING_PER_SOURCE" default:"20"`
+	// MaxPerSource bounds the signed-in connections of one source, which
+	// the many users behind one company or carrier share.
+	MaxPerSource int `toml:"max_per_source" env:"MAX_PER_SOURCE" default:"200"`
+	// MaxPerUser bounds the connections of one user or machine of an app.
+	MaxPerUser int `toml:"max_per_user" env:"MAX_PER_USER" default:"10"`
 }
 
 // Drain is how shutdown moves clients to other nodes.

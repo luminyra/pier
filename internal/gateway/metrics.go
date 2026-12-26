@@ -13,6 +13,7 @@ import (
 	"github.com/luminyra/obs/otelmoor"
 	"github.com/luminyra/obs/telemetry"
 	pier "github.com/luminyra/pier/api"
+	"github.com/luminyra/pier/internal/admission"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -60,6 +61,7 @@ type Metrics struct {
 	requests metric.Float64Histogram
 	kicks    metric.Int64Counter
 	webhooks metric.Int64Counter
+	refused  metric.Int64Counter
 
 	mu    sync.Mutex
 	codes map[string]bool // backend codes seen, at most maxCodes
@@ -77,7 +79,7 @@ func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.
 	meter := mp.Meter(scope)
 	m := &Metrics{logger: logger, conns: otelmoor.New(telemetry.New(telemetry.WithMeterProvider(mp)),
 		otelmoor.Config{Platforms: slices.Sorted(maps.Keys(platforms)), Stats: stats})}
-	var errRequests, errKicks, errWebhooks error
+	var errRequests, errKicks, errWebhooks, errRefused error
 	m.requests, errRequests = meter.Float64Histogram("pier.request.duration", metric.WithUnit("s"),
 		metric.WithDescription("Duration of client requests by service and result code."),
 		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10))
@@ -85,7 +87,9 @@ func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.
 		metric.WithDescription("Kicks that ward's events caused, by event type."))
 	m.webhooks, errWebhooks = meter.Int64Counter("pier.webhooks",
 		metric.WithDescription("Webhooks received from ward, by HTTP status answered."))
-	if err := errors.Join(errRequests, errKicks, errWebhooks); err != nil {
+	m.refused, errRefused = meter.Int64Counter("pier.connections.refused",
+		metric.WithDescription("Connections refused by connections.max_*, or for want of a source, by reason."))
+	if err := errors.Join(errRequests, errKicks, errWebhooks, errRefused); err != nil {
 		logger.Warn("pier: metric instruments not created", slog.Any("error", err))
 	}
 	// The API returns usable instruments with an error, but a meter
@@ -100,12 +104,18 @@ func NewMetrics(mp metric.MeterProvider, logger *slog.Logger, stats func() moor.
 	if m.webhooks == nil {
 		m.webhooks, _ = fallback.Int64Counter("pier.webhooks")
 	}
+	if m.refused == nil {
+		m.refused, _ = fallback.Int64Counter("pier.connections.refused")
+	}
 	m.codes = map[string]bool{}
 	return m
 }
 
 // Observe is moor's Server.Observe: it records the event and logs it.
 func (m *Metrics) Observe(e moor.Event) {
+	if _, ok := errors.AsType[*admission.Error](e.Err); ok && e.Kind == moor.Refused {
+		e.Reason = moor.ReasonOverloaded // what the client was told
+	}
 	m.conns.Observe(e)
 	ctx := context.Background()
 	switch e.Kind {
@@ -156,6 +166,11 @@ func (m *Metrics) codeLabel(code string) string {
 		m.codes[code] = true
 	}
 	return code
+}
+
+// Refused counts a connection that a limit refused.
+func (m *Metrics) Refused(r admission.Reason) {
+	m.refused.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", string(r))))
 }
 
 func (m *Metrics) kick(ctx context.Context, event string) {

@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Limits on how many connections there are: `connections.max_total` (10000), `max_waiting_per_source` (20, of those not signed in), `max_per_source` (200, of those signed in) and `max_per_user` (10 devices). A refused client is told to back off: 429 or 503 before the upgrade, close reason 7 after. `pier_connections_refused_total` counts them by reason, and `/status` has `admission`. See the README's Connection limits.
+- `listen.trusted_proxies` names the gateways whose `Identity-Client-Ip` says where a connection comes from.
+
 ### Changed
 
+- **Breaking:** the limits above are on by default. Behind a gateway, set `listen.trusted_proxies`, or all its clients count as one source; behind a load balancer that hides addresses, set `max_waiting_per_source` and `max_per_source` to 0.
 - pier is built with a ward SDK that knows the app in the subjects of ward's events, `ward.events.<app>.<type>`. The durable consumer and its filter, `ward.events.>`, are the same, and take a ward of before and after.
 
 ### Security

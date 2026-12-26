@@ -17,6 +17,7 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 ## Contents
 
 - [Status](#status) · [Quick start](#quick-start) · [Commands](#commands) · [Configuration](#configuration)
+- [Connection limits](#connection-limits)
 - [Client protocol](#client-protocol) · [Backend guide](#backend-guide) · [Operating](#operating) · [Development](#development)
 
 ## Status
@@ -72,6 +73,7 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `listen.tcp` | `:7000` | Raw TCP for native apps. Empty turns it off. |
 | `listen.ws` | `:7001` | WebSocket, on every path. Empty turns it off. |
 | `listen.allowed_origins` | none | Browser origins allowed to upgrade, such as `https://app.example.com`, or `"*"`. Requests without an `Origin`, as native apps send, and same-origin requests are always allowed. |
+| `listen.trusted_proxies` | none | Addresses and CIDR prefixes of the gateways in front of `listen.ws`, such as quay. The one `Identity-Client-Ip` header of their requests says which client a connection is of; without it the request is refused with 403. No other header is read, and none of another peer. See [Connection limits](#connection-limits). |
 | `tls.cert_file`, `tls.key_file`, `tls.certificates` | none | Serve TLS on both listeners; certificates reload when their files change ([mint](https://github.com/luminyra/mint)). |
 | `auth.issuer` | required | ward's `issuer` setting, its public URL and the tokens' `iss`. Only access tokens (`typ` `at+jwt`) pass, with ward's keys from `<issuer>/.well-known/jwks.json`. |
 | `auth.apps` | required | The app IDs whose tokens are accepted, the tokens' `aud`; no `:` in them. |
@@ -97,6 +99,10 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `connections.max_frame_bytes` | 65536 | Largest payload a client may send. |
 | `connections.queue_size` | 256 | Frames waiting for a slow client before its connection closes. |
 | `connections.max_concurrency` | 128 per CPU | Requests handled at once across connections. |
+| `connections.max_total` | 10000 | Connections of this node, signed in or not. 0 is no limit, here and below. |
+| `connections.max_waiting_per_source` | 20 | Connections of one source that have not signed in. |
+| `connections.max_per_source` | 200 | Signed-in connections of one source. |
+| `connections.max_per_user` | 10 | Connected devices of one user or machine of an app. |
 | `drain.rate` | spread over 80% of the shutdown time | Connections per second asked to reconnect when the node stops. |
 | `drain.hint` | none | Text of those Close frames, such as another address. |
 | `ward.events.disabled` | false | Stops consuming ward's events from NATS. |
@@ -178,6 +184,18 @@ id = 3
 name = "calls"
 timeout = "2s"
 ```
+
+## Connection limits
+
+Each node bounds its connections by `connections.max_*`. A source is an IPv4 address, or the /64 of an IPv6 address.
+
+- **Before the sign-in** a connection counts against `max_waiting_per_source`, for `auth_timeout` at most. Once signed in it counts against `max_per_source` and `max_per_user` instead, so many users may share the address of a company or a carrier.
+- **Where a connection comes from** is its peer, or what a gateway in `listen.trusted_proxies` says. Name the gateway there: without it, all its clients count as one source. Behind a load balancer that hides addresses and says nothing, set the two limits per source to 0.
+- **Too many devices of a user** refuse the new one and leave the others alone: closing the oldest would have two devices push each other out. A device that connects again is let in although its connection of before has not ended yet, up to twice `max_per_user` connections in all.
+- **A refused client** should back off and try again. Before the upgrade it gets 429, or 503 for `max_total`, with `Retry-After`; after its Auth frame, a Close frame with reason 7 (overloaded) and the WebSocket close code 4007.
+- **For operators**: `pier_connections_refused_total` counts refusals, the log sums them up once a minute at most, and `/status` shows under `admission` how many places are taken.
+
+A connection takes a file descriptor of pier's, and two and two local ports of a gateway and a tunnel on the same machine. Set `max_total` to what the smallest of these allows.
 
 ## Client protocol
 
@@ -274,7 +292,7 @@ pier closes a connection with a Close frame whose payload is a 2-byte reason and
 | 4 | kicked | no | Follow the text. |
 | 5 | device-limit | no | Not used by pier; ward enforces sign-in policy. |
 | 6 | reconnect | yes | Reconnect now through the load balancer, after a small random delay; the node is draining. |
-| 7 | overloaded | yes | Reconnect with exponential backoff and jitter; the client read too slowly. |
+| 7 | overloaded | yes | Reconnect with exponential backoff and jitter: the client read too slowly, or there are [too many connections](#connection-limits). |
 | 8 | idle | yes | Reconnect, and ping more often. |
 | 9 | protocol | no | Report a bug; the client broke the frame format. |
 | 500 | session ended | no | Sign in again. ward ended the session; the text is `session ended: ` and ward's reason, such as `logout`, `revoked`, `password_changed` or `user_disabled`. |
@@ -428,6 +446,7 @@ Unsigned identity forwarding emits a warning on startup and each configuration r
 | `moor_connection_events_total` | `moor_event`, `moor_close_reason`, `moor_transport` | `connected`, `disconnected`, `refused`, `overflow` and `refresh-failed`. |
 | `moor_messages_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
 | `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's; past 64 distinct backend codes, or for one longer than 64 bytes, `OTHER`. |
+| `pier_connections_refused_total` | `reason` | Connections refused by `connections.max_*`: `total`, `waiting`, `source` or `user`, or `unknown_source` for a gateway's that does not say where it comes from. |
 | `pier_kicks_total` | `event` | Kicks that ward's events caused, by event type, from NATS or by webhook. |
 | `pier_webhooks_total` | `status` | Webhooks received and the status answered. |
 | `go_*` | | Go runtime memory, allocations, goroutines, GC goal and limits, as the OpenTelemetry conventions name them. |
