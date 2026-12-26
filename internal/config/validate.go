@@ -206,10 +206,13 @@ func (c *Config) validateConnections(p *veto.Collector) {
 	for _, l := range []struct {
 		name string
 		n    int
-	}{{"max_total", k.MaxTotal}, {"max_waiting_per_source", k.MaxWaitingPerSource}, {"max_per_source", k.MaxPerSource}, {"max_per_user", k.MaxPerUser}} {
+	}{{"max_total", k.MaxTotal}, {"max_waiting", k.MaxWaiting}, {"max_waiting_per_network", k.MaxWaitingPerNetwork}, {"max_per_network", k.MaxPerNetwork}, {"max_waiting_per_source", k.MaxWaitingPerSource}, {"max_per_source", k.MaxPerSource}, {"max_per_user", k.MaxPerUser}} {
 		if l.n < 0 {
 			p.Addf("connections."+l.name, "must not be negative; 0 is no limit")
 		}
+	}
+	if k.MaxTotal > 0 && (k.MaxWaiting == 0 || k.MaxWaiting >= k.MaxTotal) {
+		p.Addf("connections.max_waiting", "must be from 1 to below max_total (%d), which leaves the rest to those who have signed in", k.MaxTotal)
 	}
 	if c.Drain.Rate < 0 {
 		p.Addf("drain.rate", "must not be negative")

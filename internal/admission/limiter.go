@@ -5,6 +5,7 @@
 package admission
 
 import (
+	"container/list"
 	"errors"
 	"net/http"
 	"sync"
@@ -15,10 +16,17 @@ import (
 type Limits struct {
 	// Total bounds the connections of this node, signed in or not.
 	Total int
-	// WaitingPerSource bounds those of one source that have not signed in.
-	WaitingPerSource int
-	// PerSource bounds those of one source that have.
-	PerSource int
+	// Waiting bounds those that have not signed in. A new one beyond it
+	// takes the place of the one that waits longest, so that nobody keeps
+	// others out by waiting, and what is left of Total is for those who
+	// have signed in.
+	Waiting int
+	// WaitingPerSource bounds those of one source that have not signed in,
+	// and WaitingPerNetwork those of one IPv6 /56.
+	WaitingPerSource, WaitingPerNetwork int
+	// PerSource bounds those of one source that have, and PerNetwork those
+	// of one IPv6 /56.
+	PerSource, PerNetwork int
 	// PerUser bounds the devices of one user or machine of an app. A device
 	// that connects again is not refused for its connection of before, which
 	// may take a while to end; with such ones a user has at most twice as
@@ -33,6 +41,7 @@ type Reason string
 const (
 	Total         Reason = "total"
 	Waiting       Reason = "waiting"
+	WaitedLongest Reason = "waited_longest"
 	Source        Reason = "source"
 	User          Reason = "user"
 	UnknownSource Reason = "unknown_source"
@@ -41,6 +50,8 @@ const (
 // text is what the client is told.
 func (r Reason) text() string {
 	switch r {
+	case WaitedLongest:
+		return "too many connections are signing in, and this one waited longest"
 	case Waiting:
 		return "too many connections from this address are signing in"
 	case Source:
@@ -61,7 +72,7 @@ func (e *Error) Error() string { return "pier: " + e.Reason.text() }
 // HTTPStatus is what moor answers an upgrade that is refused with e.
 func (e *Error) HTTPStatus() int {
 	switch e.Reason {
-	case Total:
+	case Total, WaitedLongest:
 		return http.StatusServiceUnavailable
 	case UnknownSource:
 		return http.StatusForbidden
@@ -77,7 +88,8 @@ type Stats struct {
 	// Total are all of them, Waiting those that have not signed in.
 	Total   int `json:"total"`
 	Waiting int `json:"waiting"`
-	// Sources and Users are how many different ones there are.
+	// Sources and Users are how many different ones there are. A network
+	// counts beside its sources.
 	Sources int `json:"sources"`
 	Users   int `json:"users"`
 }
@@ -90,10 +102,10 @@ type limiter struct {
 
 	mu      sync.Mutex
 	total   int
-	waiting map[string]int            // by source
-	sources map[string]int            // by source
+	waiting map[string]int            // by source, and by network
+	sources map[string]int            // by source, and by network
+	queue   *list.List                // the places that wait, the longest first
 	users   map[string]map[string]int // by app and user, then by device
-	pending int                       // the sum of waiting
 
 	told   time.Time      // when refusals were last logged
 	untold map[Reason]int // refusals since
@@ -103,7 +115,7 @@ type limiter struct {
 // most once a minute with how many there were of each reason since the last.
 func newLimiter(l Limits, refused func(Reason, map[Reason]int)) *limiter {
 	return &limiter{limits: l, refused: refused, now: time.Now, untold: map[Reason]int{},
-		waiting: map[string]int{}, sources: map[string]int{}, users: map[string]map[string]int{}}
+		queue: list.New(), waiting: map[string]int{}, sources: map[string]int{}, users: map[string]map[string]int{}}
 }
 
 func over(n, limit int) bool { return limit > 0 && n >= limit }
@@ -129,22 +141,74 @@ func (l *limiter) refuse(r Reason) *Error {
 	return &Error{Reason: r}
 }
 
-// enter gives a new connection of source a place among those that sign in.
-func (l *limiter) enter(source string) (*place, *Error) {
+// enter gives a new connection a place among those that sign in. ended is
+// called, on a goroutine of its own, should another take the place.
+func (l *limiter) enter(from source, ended func(*Error)) (*place, *Error) {
 	l.mu.Lock()
-	switch {
-	case over(l.total, l.limits.Total):
-		l.mu.Unlock()
-		return nil, l.refuse(Total)
-	case over(l.waiting[source], l.limits.WaitingPerSource):
+	if from.over(l.waiting, l.limits.WaitingPerSource, l.limits.WaitingPerNetwork) {
 		l.mu.Unlock()
 		return nil, l.refuse(Waiting)
 	}
-	defer l.mu.Unlock()
+	var out *place
+	if over(l.queue.Len(), l.limits.Waiting) || over(l.total, l.limits.Total) {
+		if out = l.oldest(); out == nil {
+			l.mu.Unlock()
+			return nil, l.refuse(Total)
+		}
+	}
+	p := &place{l: l, from: from, ended: ended}
+	p.at = l.queue.PushBack(p)
 	l.total++
-	l.pending++
-	l.waiting[source]++
-	return &place{l: l, source: source}, nil
+	from.add(l.waiting, 1)
+	l.mu.Unlock()
+	l.end(out)
+	return p, nil
+}
+
+// signedIn gives a connection a place that came with who it is of. It does
+// not wait, and takes a place of those that do when there is no other.
+func (l *limiter) signedIn(from source, user, device string) (*place, *Error) {
+	l.mu.Lock()
+	if r := l.refuses(from, user, device); r != "" {
+		l.mu.Unlock()
+		return nil, l.refuse(r)
+	}
+	var out *place
+	if over(l.total, l.limits.Total) {
+		if out = l.oldest(); out == nil {
+			l.mu.Unlock()
+			return nil, l.refuse(Total)
+		}
+	}
+	p := &place{l: l, from: from}
+	l.total++
+	l.settle(p, user, device)
+	l.mu.Unlock()
+	l.end(out)
+	return p, nil
+}
+
+// oldest takes its place from the connection that waits longest, and returns
+// it, or nil when none waits. l.mu is held.
+func (l *limiter) oldest() *place {
+	first := l.queue.Front()
+	if first == nil {
+		return nil
+	}
+	p, _ := first.Value.(*place)
+	l.gone(p)
+	return p
+}
+
+// end tells the connection of a place that it was taken.
+func (l *limiter) end(p *place) {
+	if p == nil {
+		return
+	}
+	refusal := l.refuse(WaitedLongest)
+	if p.ended != nil {
+		go p.ended(refusal)
+	}
 }
 
 func (l *limiter) stats() Stats {
@@ -156,15 +220,17 @@ func (l *limiter) stats() Stats {
 			seen++
 		}
 	}
-	return Stats{Total: l.total, Waiting: l.pending, Sources: seen, Users: len(l.users)}
+	return Stats{Total: l.total, Waiting: l.queue.Len(), Sources: seen, Users: len(l.users)}
 }
 
 // place is what one connection holds of the limits, from its start to its
 // end. l.mu guards it.
 type place struct {
 	l      *limiter
-	source string
-	user   string // once signed in
+	from   source
+	ended  func(*Error)
+	at     *list.Element // in the queue, while it waits
+	user   string        // once signed in
 	device string
 	left   bool
 }
@@ -176,6 +242,28 @@ func (l *limiter) full(user, device string) bool {
 		n += of
 	}
 	return devices[device] == 0 && over(len(devices), l.limits.PerUser) || over(n, 2*l.limits.PerUser)
+}
+
+// refuses returns the limit that keeps user from another connection of
+// device and from, or "". l.mu is held.
+func (l *limiter) refuses(from source, user, device string) Reason {
+	switch {
+	case l.full(user, device):
+		return User
+	case from.over(l.sources, l.limits.PerSource, l.limits.PerNetwork):
+		return Source
+	}
+	return ""
+}
+
+// settle counts p among the connections of user. l.mu is held.
+func (l *limiter) settle(p *place, user, device string) {
+	p.user, p.device = user, device
+	p.from.add(l.sources, 1)
+	if l.users[user] == nil {
+		l.users[user] = map[string]int{}
+	}
+	l.users[user][device]++
 }
 
 // admit moves the connection from those that sign in to those of user. A
@@ -190,22 +278,15 @@ func (p *place) admit(user, device string) error {
 	case p.user != "":
 		l.mu.Unlock()
 		return nil
-	case l.full(user, device):
+	}
+	if r := l.refuses(p.from, user, device); r != "" {
 		l.mu.Unlock()
-		return l.refuse(User)
-	case over(l.sources[p.source], l.limits.PerSource):
-		l.mu.Unlock()
-		return l.refuse(Source)
+		return l.refuse(r)
 	}
 	defer l.mu.Unlock()
-	p.user, p.device = user, device
-	l.pending--
-	less(l.waiting, p.source)
-	l.sources[p.source]++
-	if l.users[user] == nil {
-		l.users[user] = map[string]int{}
-	}
-	l.users[user][device]++
+	l.queue.Remove(p.at)
+	p.from.add(l.waiting, -1)
+	l.settle(p, user, device)
 	return nil
 }
 
@@ -214,17 +295,21 @@ func (p *place) leave() {
 	l := p.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if p.left {
-		return
+	if !p.left {
+		l.gone(p)
 	}
+}
+
+// gone takes p out of the counts. l.mu is held.
+func (l *limiter) gone(p *place) {
 	p.left = true
 	l.total--
 	if p.user == "" {
-		l.pending--
-		less(l.waiting, p.source)
+		l.queue.Remove(p.at)
+		p.from.add(l.waiting, -1)
 		return
 	}
-	less(l.sources, p.source)
+	p.from.add(l.sources, -1)
 	if less(l.users[p.user], p.device); len(l.users[p.user]) == 0 {
 		delete(l.users, p.user)
 	}

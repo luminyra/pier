@@ -14,8 +14,8 @@ require (
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/ioc v0.4.1
 	github.com/luminyra/mint v0.2.1
-	github.com/luminyra/moor v0.4.1
-	github.com/luminyra/moor/nats v0.3.0
+	github.com/luminyra/moor v0.4.2-0.20261226054938-f582ebf18a10
+	github.com/luminyra/moor/nats v0.3.1-0.20261226054938-f582ebf18a10
 	github.com/luminyra/obs/oteldove v0.3.1
 	github.com/luminyra/obs/otelmoor v0.1.2
 	github.com/luminyra/obs/telemetry v0.10.1-0.20261225174152-d5a84b641bb4

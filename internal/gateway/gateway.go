@@ -32,8 +32,12 @@ type Options struct {
 	// services' subjects. Wrap it with oteldove.Requester to trace
 	// forwarded requests and pass the trace context to backends.
 	Requester dove.Requester
-	Metrics   *Metrics
-	Logger    *slog.Logger
+	// MaxReply is the largest answer that is passed on, or 0 for any. A
+	// WebSocket connection carries none beyond connections.max_frame_bytes,
+	// and would end.
+	MaxReply int
+	Metrics  *Metrics
+	Logger   *slog.Logger
 }
 
 // Gateway answers client requests. Apply sets its services and limits.
@@ -203,12 +207,15 @@ func (g *Gateway) forward(ctx context.Context, req *moor.Request, id moor.Identi
 		return errs.Wrap(err, "pier: identity not forwarded", errs.Code.Attr(pier.CodeInternal))
 	}
 	answer, err := g.o.Requester.Request(ctx, dove.Message{ID: requestID, Topic: s.subject, Payload: req.Payload, Headers: headers})
+	if err == nil && g.o.MaxReply > 0 && len(answer.Payload) > g.o.MaxReply {
+		err = fmt.Errorf("an answer of %d bytes, of at most %d: %w", len(answer.Payload), g.o.MaxReply, dove.ErrTooLarge)
+	}
 	if err != nil {
 		err = forwardError(err)
 		code, _ := Describe(err)
 		g.o.Metrics.request(ctx, s.name, code, time.Since(start))
 		level := slog.LevelDebug
-		if code == pier.CodeUnavailable || code == pier.CodeTimeout {
+		if code == pier.CodeUnavailable || code == pier.CodeTimeout || code == pier.CodeTooLarge && len(answer.Payload) > 0 {
 			level = slog.LevelWarn
 		}
 		g.o.Logger.Log(ctx, level, "request failed", slog.String("service", s.name), slog.Uint64("command", uint64(req.Command)),

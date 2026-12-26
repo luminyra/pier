@@ -136,12 +136,20 @@ type Connections struct {
 	MaxConcurrency int           `toml:"max_concurrency" env:"MAX_CONCURRENCY"`
 	// MaxTotal bounds the connections of this node, signed in or not.
 	MaxTotal int `toml:"max_total" env:"MAX_TOTAL" default:"10000"`
+	// MaxWaiting bounds the connections that have not signed in. A new one
+	// beyond it takes the place of the one that waits longest.
+	MaxWaiting int `toml:"max_waiting" env:"MAX_WAITING" default:"1000"`
 	// MaxWaitingPerSource bounds the connections of one source that have
 	// not signed in yet. A source is an IPv4 address or an IPv6 /64.
 	MaxWaitingPerSource int `toml:"max_waiting_per_source" env:"MAX_WAITING_PER_SOURCE" default:"20"`
+	// MaxWaitingPerNetwork bounds those of one IPv6 /56, which one home or
+	// office commonly has.
+	MaxWaitingPerNetwork int `toml:"max_waiting_per_network" env:"MAX_WAITING_PER_NETWORK" default:"60"`
 	// MaxPerSource bounds the signed-in connections of one source, which
 	// the many users behind one company or carrier share.
 	MaxPerSource int `toml:"max_per_source" env:"MAX_PER_SOURCE" default:"200"`
+	// MaxPerNetwork bounds the signed-in connections of one IPv6 /56.
+	MaxPerNetwork int `toml:"max_per_network" env:"MAX_PER_NETWORK" default:"600"`
 	// MaxPerUser bounds the connections of one user or machine of an app.
 	MaxPerUser int `toml:"max_per_user" env:"MAX_PER_USER" default:"10"`
 }

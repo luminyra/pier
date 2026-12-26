@@ -324,3 +324,38 @@ connections = { max_waiting_per_source = 1, max_per_user = 1 }
 		t.Fatalf("%d lines of refusals", n)
 	}
 }
+
+// TestLargeAnswer has a backend answer with more than a WebSocket carries:
+// the client is told, and its connection goes on.
+func TestLargeAnswer(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	be := startBackend(t, natsURL)
+	p := startPier(t, fmt.Sprintf(`
+listen = { tcp = "", ws = "127.0.0.1:0" }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { disabled = true }
+connections = { max_frame_bytes = 4096 }
+services = [{ id = 1, name = "chat" }]
+`, issuer, appID, w.url, natsURL))
+	c, status, err := testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/", http.Header{"Authorization": {"Bearer " + w.token("ada", "sid-1", "dev-1", "ios", time.Hour)}})
+	if err != nil {
+		t.Fatal(status, err)
+	}
+	defer c.Discard()
+	if err := c.Auth(""); err != nil {
+		t.Fatal(err)
+	}
+	// The backend answers with four bytes more than it was sent.
+	for i, n := range []int{4092, 4093, 4092} {
+		f, err := c.Call(moor.KindRequest, chat|1, uint32(i+1), make([]byte, n), nil)
+		if err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
+		<-be.seen
+		if large := n > 4092; large != (string(f.Payload) == `{"code":"PIER_TOO_LARGE"}`) || !large && len(f.Payload) != 4096 {
+			t.Fatalf("%d bytes: flags %d, %d bytes", n, f.Flags, len(f.Payload))
+		}
+	}
+}

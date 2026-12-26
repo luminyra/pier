@@ -150,7 +150,8 @@ const (
 	// CodeTimeout: the service did not answer in time, and may still have
 	// done what was asked.
 	CodeTimeout = "PIER_TIMEOUT"
-	// CodeTooLarge: the request or the reply is larger than NATS carries.
+	// CodeTooLarge: the request or the reply is larger than NATS carries, or
+	// the reply larger than connections.max_frame_bytes: ask for less.
 	CodeTooLarge = "PIER_TOO_LARGE"
 	// CodeUnauthorized: the token of a Refresh frame is invalid.
 	CodeUnauthorized = "PIER_UNAUTHORIZED"

@@ -37,7 +37,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.Listen.TCP != ":7000" || cfg.Listen.WS != ":7001" || cfg.NATS.RPCPrefix != "im.rpc" || cfg.NATS.PushPrefix != "im.push" ||
 		cfg.Routes.Bucket != "moor_routes" || cfg.Limits.Rate != 20 || cfg.Ward.Webhook.Path != "/hooks/ward" || cfg.Admin.Address != "127.0.0.1:9901" ||
 		cfg.Auth.QueryParameter != "-" || cfg.Connections.MaxFrameBytes != 65536 ||
-		cfg.Connections.MaxTotal != 10000 || cfg.Connections.MaxWaitingPerSource != 20 || cfg.Connections.MaxPerSource != 200 || cfg.Connections.MaxPerUser != 10 ||
+		cfg.Connections.MaxTotal != 10000 || cfg.Connections.MaxWaiting != 1000 || cfg.Connections.MaxWaitingPerNetwork != 60 || cfg.Connections.MaxPerNetwork != 600 || cfg.Connections.MaxWaitingPerSource != 20 || cfg.Connections.MaxPerSource != 200 || cfg.Connections.MaxPerUser != 10 ||
 		cfg.Ward.Events.Stream != "WARD_EVENTS" || cfg.Ward.Events.SubjectPrefix != event.DefaultSubjectPrefix || cfg.Ward.Events.Group != "pier" || cfg.Ward.Events.Disabled {
 		t.Fatalf("defaults: %+v", cfg)
 	}
@@ -80,7 +80,7 @@ listen = { tcp = "nope", ws = "", allowed_origins = ["*", "https://app.example.c
 tls = { reload_interval = "1s" }
 nats = { rpc_prefix = "im.*", push_prefix = "im.*" }
 routes = { bucket = "a.b", replicas = 9, ttl = "-1s" }
-connections = { idle_timeout = "-1s", max_frame_bytes = -1, queue_size = -1, max_concurrency = -1, handler_timeout = "2s", max_total = -1, max_waiting_per_source = -1, max_per_source = -1, max_per_user = -1 }
+connections = { idle_timeout = "-1s", max_frame_bytes = -1, queue_size = -1, max_concurrency = -1, handler_timeout = "2s", max_total = -1, max_waiting = -1, max_waiting_per_network = -1, max_per_network = -1, max_waiting_per_source = -1, max_per_source = -1, max_per_user = -1 }
 drain = { rate = -1 }
 services = [{ id = 0, name = "chat" }, { id = 1, name = "chat", subject = "a b", timeout = "3s" }, { id = 1, name = "" }]
 limits = { rate = 1, burst = -1, max_sessions = 0 }
@@ -91,7 +91,7 @@ ward = { events = { stream = "a.b", subject_prefix = "ward.>", group = "x y" }, 
 		t.Fatal("accepted")
 	}
 	for _, field := range []string{"node", "listen.tcp", "allowed_origins[2]", "tls", "rpc_prefix", "push_prefix", "routes.bucket", "routes.replicas",
-		"routes.ttl", "idle_timeout", "max_frame_bytes", "queue_size", "max_concurrency", "max_total", "max_waiting_per_source", "max_per_source", "max_per_user", "trusted_proxies[1]", "drain.rate", "services[0].id",
+		"routes.ttl", "idle_timeout", "max_frame_bytes", "queue_size", "max_concurrency", "max_total", "max_waiting", "max_waiting_per_network", "max_per_network", "max_waiting_per_source", "max_per_source", "max_per_user", "trusted_proxies[1]", "drain.rate", "services[0].id",
 		"services[1].name", "services[1].subject", "services[1].timeout", "services[2].id", "services[2].name", "limits",
 		"max_sessions", "ward.events.stream", "ward.events.subject_prefix", "ward.events.group",
 		"ward.webhook.address", "ward.webhook.path", "ward.webhook.secrets", "ward.webhook.app_secrets.app-9"} {
@@ -142,6 +142,15 @@ services = [{ id = 1, name = "chat", timeout = "2s" }]
 	}
 	if _, err := config.DecodeSecret("not base64!"); err == nil {
 		t.Fatal("decoded")
+	}
+}
+
+// Those who have not signed in may not take every place.
+func TestWaitingBelowTotal(t *testing.T) {
+	for doc, ok := range map[string]bool{"max_total = 100": false, "max_total = 100, max_waiting = 100": false, "max_total = 100, max_waiting = 0": false, "max_total = 100, max_waiting = 99": true, "max_total = 0, max_waiting = 0": true} {
+		if _, err := load(t, minimal+"\nconnections = { "+doc+" }\n", nil); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), "max_waiting") {
+			t.Errorf("%s: %v", doc, err)
+		}
 	}
 }
 

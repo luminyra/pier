@@ -96,12 +96,13 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `connections.auth_timeout` | `10s` | Time for the TLS handshake and the Auth frame. |
 | `connections.write_timeout` | `10s` | Bounds each write to a client. |
 | `connections.handler_timeout` | `30s` | Bounds each request, own commands included. |
-| `connections.max_frame_bytes` | 65536 | Largest payload a client may send. |
+| `connections.max_frame_bytes` | 65536 | Largest payload a client may send, and largest answer of a backend that is passed on: a larger one fails with `PIER_TOO_LARGE`, and the connection goes on. |
 | `connections.queue_size` | 256 | Frames waiting for a slow client before its connection closes. |
 | `connections.max_concurrency` | 128 per CPU | Requests handled at once across connections. |
 | `connections.max_total` | 10000 | Connections of this node, signed in or not. 0 is no limit, here and below. |
-| `connections.max_waiting_per_source` | 20 | Connections of one source that have not signed in. |
-| `connections.max_per_source` | 200 | Signed-in connections of one source. |
+| `connections.max_waiting` | 1000 | Connections that have not signed in; below `max_total`, which leaves the rest to those who have. |
+| `connections.max_waiting_per_source`, `max_waiting_per_network` | 20, 60 | Those of one source, and of one IPv6 /56. |
+| `connections.max_per_source`, `max_per_network` | 200, 600 | Signed-in connections of one source, and of one IPv6 /56. |
 | `connections.max_per_user` | 10 | Connected devices of one user or machine of an app. |
 | `drain.rate` | spread over 80% of the shutdown time | Connections per second asked to reconnect when the node stops. |
 | `drain.hint` | none | Text of those Close frames, such as another address. |
@@ -187,12 +188,13 @@ timeout = "2s"
 
 ## Connection limits
 
-Each node bounds its connections by `connections.max_*`. A source is an IPv4 address, or the /64 of an IPv6 address.
+Each node bounds its connections by `connections.max_*`. A source is an IPv4 address, or the /64 of an IPv6 address. As a home or an office may have 256 of those, the /56 they are in, a network, has limits of its own.
 
-- **Before the sign-in** a connection counts against `max_waiting_per_source`, for `auth_timeout` at most. Once signed in it counts against `max_per_source` and `max_per_user` instead, so many users may share the address of a company or a carrier.
-- **Where a connection comes from** is its peer, or what a gateway in `listen.trusted_proxies` says. Name the gateway there: without it, all its clients count as one source. Behind a load balancer that hides addresses and says nothing, set the two limits per source to 0.
+- **Before the sign-in** a connection counts against `max_waiting`, `max_waiting_per_source` and `max_waiting_per_network`, for `auth_timeout` at most. Once signed in it counts against `max_per_source`, `max_per_network` and `max_per_user` instead, so many users may share the address of a company or a carrier.
+- **Nobody is kept out by those who wait.** When `max_waiting` are signing in, a new connection takes the place of the one that waits longest. A client whose upgrade request carries a valid token never waits: on a full node it takes such a place too, and is refused only when all of `max_total` have signed in.
+- **Where a connection comes from** is its peer, or what a gateway in `listen.trusted_proxies` says. Name the gateway there: without it, all its clients count as one source. Behind a load balancer that hides addresses and says nothing, set the limits per source and network to 0.
 - **Too many devices of a user** refuse the new one and leave the others alone: closing the oldest would have two devices push each other out. A device that connects again is let in although its connection of before has not ended yet, up to twice `max_per_user` connections in all.
-- **A refused client** should back off and try again. Before the upgrade it gets 429, or 503 for `max_total`, with `Retry-After`; after its Auth frame, a Close frame with reason 7 (overloaded) and the WebSocket close code 4007.
+- **A refused client** should back off and try again. Before the upgrade it gets 429, or 503 for `max_total`, with `Retry-After`; after its Auth frame, or when another takes its place, a Close frame with reason 7 (overloaded) and the WebSocket close code 4007.
 - **For operators**: `pier_connections_refused_total` counts refusals, the log sums them up once a minute at most, and `/status` shows under `admission` how many places are taken.
 
 A connection takes a file descriptor of pier's, and two and two local ports of a gateway and a tunnel on the same machine. Set `max_total` to what the smallest of these allows.
@@ -270,7 +272,7 @@ A failed Response has the flag `0x0001` and a JSON payload:
 | `PIER_RATE_LIMITED` | The session sent more than `limits.rate` requests a second. | Slow down and retry later. |
 | `PIER_UNAVAILABLE` | No instance of the service is running, or NATS is unreachable. | Retry with backoff. |
 | `PIER_TIMEOUT` | The service did not answer within its timeout. The request may still have been processed. | Retry only if it is idempotent. |
-| `PIER_TOO_LARGE` | The request or the reply is larger than NATS carries (1 MiB by default). | Send less. |
+| `PIER_TOO_LARGE` | The request is larger than NATS carries (1 MiB by default), or the reply than that or `connections.max_frame_bytes`. | Send less, or ask for less, such as a smaller page. |
 | `PIER_UNAUTHORIZED` | A Refresh frame's token is invalid or expired. | Get a new token. |
 | `MOOR_IDENTITY_CHANGED` | A Refresh frame's token is someone else's. | Sign in again. |
 | `INTERNAL` | The backend failed without saying how. | Retry with backoff. |
@@ -446,7 +448,7 @@ Unsigned identity forwarding emits a warning on startup and each configuration r
 | `moor_connection_events_total` | `moor_event`, `moor_close_reason`, `moor_transport` | `connected`, `disconnected`, `refused`, `overflow` and `refresh-failed`. |
 | `moor_messages_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
 | `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's; past 64 distinct backend codes, or for one longer than 64 bytes, `OTHER`. |
-| `pier_connections_refused_total` | `reason` | Connections refused by `connections.max_*`: `total`, `waiting`, `source` or `user`, or `unknown_source` for a gateway's that does not say where it comes from. |
+| `pier_connections_refused_total` | `reason` | Connections refused by `connections.max_*`: `total`, `waiting`, `source` or `user`, `waited_longest` for one that lost its place to another while it signed in, or `unknown_source` for a gateway's that does not say where it comes from. |
 | `pier_kicks_total` | `event` | Kicks that ward's events caused, by event type, from NATS or by webhook. |
 | `pier_webhooks_total` | `status` | Webhooks received and the status answered. |
 | `go_*` | | Go runtime memory, allocations, goroutines, GC goal and limits, as the OpenTelemetry conventions name them. |

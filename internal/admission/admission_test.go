@@ -256,6 +256,7 @@ func TestSource(t *testing.T) {
 		"a list":                    {"127.0.0.1:1", []string{"Identity-Client-Ip", "203.0.113.9, 203.0.113.8"}, ""},
 		"no address":                {"127.0.0.1:1", []string{"Identity-Client-Ip", "unknown"}, ""},
 		"unspecified":               {"127.0.0.1:1", []string{"Identity-Client-Ip", "0.0.0.0"}, ""},
+		"unspecified in IPv6":       {"127.0.0.1:1", []string{"Identity-Client-Ip", "::ffff:0.0.0.0"}, ""},
 		"forged by a client":        {"198.51.100.7:1", []string{"Identity-Client-Ip", "203.0.113.9", "X-Forwarded-For", "203.0.113.9"}, "198.51.100.7"},
 		"no peer":                   {"pipe", []string{"Identity-Client-Ip", "203.0.113.9"}, ""},
 	} {
@@ -264,8 +265,8 @@ func TestSource(t *testing.T) {
 		for i := 0; i < len(tc.headers); i += 2 {
 			r.Header.Add(tc.headers[i], tc.headers[i+1])
 		}
-		if got, ok := source(r, proxies); got != tc.want || ok != (tc.want != "") {
-			t.Errorf("%s: %q %v, want %q", name, got, ok, tc.want)
+		if got, ok := sourceIn(r, proxies); got.address != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: %q %v, want %q", name, got.address, ok, tc.want)
 		}
 	}
 	if _, bad := ParseProxies([]string{"10.0.0.0/8", "quay"}); bad != 1 {
@@ -299,14 +300,14 @@ func TestToldOnceAMinute(t *testing.T) {
 	})
 	now := time.Unix(1e9, 0)
 	l.now = func() time.Time { return now }
-	if _, err := l.enter("a"); err != nil {
+	if _, err := l.enter(source{address: "a"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 100 {
-		_, _ = l.enter("a")
+		_, _ = l.enter(source{address: "a"}, nil)
 	}
 	now = now.Add(time.Minute)
-	_, _ = l.enter("a")
+	_, _ = l.enter(source{address: "a"}, nil)
 	if n != 101 || len(told) != 2 || told[0][Waiting] != 1 || told[1][Waiting] != 100 {
 		t.Fatalf("%d counted, told %v", n, told)
 	}
@@ -315,7 +316,7 @@ func TestToldOnceAMinute(t *testing.T) {
 func TestPlace(t *testing.T) {
 	l := newLimiter(Limits{PerUser: 1}, nil)
 	in := func(user, device string) (*place, error) {
-		p, _ := l.enter("a")
+		p, _ := l.enter(source{address: "a", network: "n"}, nil)
 		return p, p.admit(user, device)
 	}
 	first, err := in("ada", "1")
@@ -360,13 +361,13 @@ func TestListenFails(t *testing.T) {
 // TestChurn ends connections in every way at once, and expects every place
 // back. Its connections stay few: ports of this machine are limited.
 func TestChurn(t *testing.T) {
-	f, _ := start(t, Limits{Total: 40, WaitingPerSource: 6, PerSource: 8, PerUser: 3}, "127.0.0.1")
+	f, _ := start(t, Limits{Total: 12, Waiting: 5, WaitingPerSource: 4, WaitingPerNetwork: 6, PerSource: 8, PerNetwork: 9, PerUser: 3}, "127.0.0.1")
 	var wg sync.WaitGroup
 	for worker := range 12 {
 		wg.Go(func() {
 			r := rand.New(rand.NewPCG(uint64(worker), 1))
 			for range 25 {
-				from := []string{"192.0.2.1", "192.0.2.2", "2001:db8::1", "nonsense"}[r.IntN(4)]
+				from := []string{"192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8:0:1::1", "nonsense"}[r.IntN(5)]
 				token := string("abc"[r.IntN(3)]) + "/" + string("1234"[r.IntN(4)])
 				frame := func(k moor.Kind, p string) []byte {
 					return moor.AppendFrame(nil, moor.Frame{Kind: k, ID: 1, Payload: []byte(p)})
@@ -432,5 +433,97 @@ func TestRefuseToldToTLSClientsToo(t *testing.T) {
 	}
 	if _, err := c.Write([]byte("more")); !errors.Is(err, net.ErrClosed) {
 		t.Fatal(err)
+	}
+}
+
+// Those who wait without signing in cannot keep out those who sign in: not
+// one who brings a token, and not one who sends it after the upgrade.
+func TestWaitingKeepsNobodyOut(t *testing.T) {
+	f, c := start(t, Limits{Total: 6, Waiting: 4, WaitingPerSource: 2}, "127.0.0.1")
+	var crowd []*ws.Conn
+	wait := func(from string) {
+		t.Helper()
+		w, status := f.dial(t, "Identity-Client-Ip", from)
+		if w == nil {
+			t.Fatalf("one that waits: %d", status)
+		}
+		crowd = append(crowd, w)
+	}
+	for _, from := range []string{"192.0.2.1", "192.0.2.1", "192.0.2.2", "192.0.2.2"} {
+		wait(from)
+	}
+	// A fifth takes the place of the first, which is told to come back later.
+	late, _ := f.dial(t, "Identity-Client-Ip", "192.0.2.3")
+	if fr := signIn(t, late, "ada/1"); fr.Kind != moor.KindAuthOK {
+		t.Fatalf("a client that signs in after the upgrade: %s", fr.Kind)
+	}
+	if r, _ := moor.ParseClose(next(t, crowd[0]).Payload); r != moor.ReasonOverloaded || !r.Reconnect() {
+		t.Fatal(r)
+	}
+	if c.of(WaitedLongest) != 1 {
+		t.Fatal(c.n)
+	}
+	// The places left, and then those of who waits, go to whoever has a token.
+	wait("192.0.2.4")
+	for i, token := range []string{"bob/1", "cid/1", "dan/1", "eve/1", "fay/1"} {
+		if _, status := f.dial(t, "Identity-Client-Ip", "192.0.2.9", "Authorization", token); status != 101 {
+			t.Fatalf("signed in %d: %d, %+v", i, status, f.Admission())
+		}
+	}
+	if s := f.Admission(); s.Total != 6 || s.Waiting != 0 {
+		t.Fatalf("%+v", s)
+	}
+	// Now the node is full of those who have signed in.
+	for _, header := range [][]string{{"Authorization", "gus/1"}, nil} {
+		if _, status := f.dial(t, append(header, "Identity-Client-Ip", "192.0.2.10")...); status != http.StatusServiceUnavailable {
+			t.Fatalf("a full node: %d", status)
+		}
+	}
+	_ = f.Close()
+	empty(t, f)
+}
+
+// Who brings a token does not count as one that waits, and one that is
+// refused holds nothing.
+func TestTokenInRequest(t *testing.T) {
+	f, c := start(t, Limits{WaitingPerSource: 1, PerSource: 2})
+	f.dial(t)
+	for _, token := range []string{"ada/1", "bob/1"} {
+		if _, status := f.dial(t, "Authorization", token); status != 101 {
+			t.Fatalf("%s: %d", token, status)
+		}
+	}
+	if _, status := f.dial(t, "Authorization", "bad"); status != http.StatusUnauthorized {
+		t.Fatal(status)
+	}
+	if s := f.Admission(); s.Total != 3 || s.Waiting != 1 || c.of(Waiting) != 0 {
+		t.Fatalf("%+v %v", s, c.n)
+	}
+}
+
+// The /64s of one /56 together are limited too.
+func TestNetwork(t *testing.T) {
+	f, c := start(t, Limits{WaitingPerSource: 2, WaitingPerNetwork: 3, PerSource: 2, PerNetwork: 3}, "127.0.0.1")
+	one := func(i int) string { return "2001:db8:0:" + string("0123456789"[i]) + "::1" }
+	for _, header := range [][]string{nil, {"Authorization"}} {
+		for i := range 4 {
+			h := []string{"Identity-Client-Ip", one(i)}
+			if header != nil {
+				h = append(h, header[0], string("abcd"[i])+"/1")
+			}
+			want := 101
+			if i == 3 {
+				want = http.StatusTooManyRequests
+			}
+			if _, status := f.dial(t, h...); status != want {
+				t.Fatalf("%v, /64 %d: %d, want %d", header, i, status, want)
+			}
+		}
+	}
+	if c.of(Waiting) != 1 || c.of(Source) != 1 {
+		t.Fatal(c.n)
+	}
+	if _, status := f.dial(t, "Identity-Client-Ip", "2001:db8:0:100::1"); status != 101 {
+		t.Fatalf("another /56: %d", status)
 	}
 }

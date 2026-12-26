@@ -97,6 +97,7 @@ func TestForwardErrors(t *testing.T) {
 		{chat | 3, nil, pier.CodeInternal, ""},
 		{chat | 4, nil, pier.CodeTimeout, ""},
 		{chat | 5, nil, pier.CodeTooLarge, ""},
+		{chat | 6, nil, pier.CodeTooLarge, ""},
 		{chat | 1, make([]byte, 5000), pier.CodeTooLarge, ""},
 		{2<<16 | 1, nil, pier.CodeUnavailable, ""},
 		{9<<16 | 1, nil, pier.CodeUnknownService, ""},

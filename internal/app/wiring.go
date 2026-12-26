@@ -234,12 +234,13 @@ func newService(c *ioc.Container) (*Service, error) {
 	k := cfg.Connections
 	front := admission.New(server, admission.Config{
 		TCP: cfg.Listen.TCP, WS: cfg.Listen.WS, TLS: listen.config, Proxies: proxies, AuthTimeout: k.AuthTimeout,
-		Limits:  admission.Limits{Total: k.MaxTotal, WaitingPerSource: k.MaxWaitingPerSource, PerSource: k.MaxPerSource, PerUser: k.MaxPerUser},
+		Limits: admission.Limits{Total: k.MaxTotal, Waiting: k.MaxWaiting, WaitingPerSource: k.MaxWaitingPerSource, WaitingPerNetwork: k.MaxWaitingPerNetwork,
+			PerSource: k.MaxPerSource, PerNetwork: k.MaxPerNetwork, PerUser: k.MaxPerUser},
 		Refused: metrics.Refused, Logger: logger,
 	})
 	server.Auth = front.Guard(&gateway.Auth{Verifier: verifier, Apps: cfg.Auth.Apps, QueryParameter: queryParameter(cfg.Auth.QueryParameter)})
 	gw := gateway.New(gateway.Options{
-		Node: node, Requester: oteldove.Requester(ins, c.Need[*dovenats.Exchange]()), Metrics: metrics, Logger: logger,
+		Node: node, Requester: oteldove.Requester(ins, c.Need[*dovenats.Exchange]()), MaxReply: cmp.Or(cfg.Connections.MaxFrameBytes, 64<<10), Metrics: metrics, Logger: logger,
 	})
 	server.Handler = gw.Handle
 	kicks := gateway.NewKicks(routerKicker{server}, cfg.Auth.Apps, metrics, logger)

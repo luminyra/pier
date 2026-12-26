@@ -141,7 +141,7 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	metrics := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader)), logger, func() moor.Stats { return h.node.Stats() })
 	h.gw = New(Options{
-		Node: "node-1", Requester: oteldove.Requester(telemetry.New(telemetry.WithTracerProvider(sdktrace.NewTracerProvider()), telemetry.WithPropagator(propagation.TraceContext{})), exchange), Metrics: metrics, Logger: logger,
+		Node: "node-1", Requester: oteldove.Requester(telemetry.New(telemetry.WithTracerProvider(sdktrace.NewTracerProvider()), telemetry.WithPropagator(propagation.TraceContext{})), exchange), MaxReply: 1024, Metrics: metrics, Logger: logger,
 	})
 	cfg := &config.Config{
 		Services: []config.Service{
@@ -155,8 +155,8 @@ func newHarness(t *testing.T, limits config.Limits) *harness {
 	}
 	h.node = &moor.Server{
 		ListenTCP: "127.0.0.1:0", ListenWS: "127.0.0.1:0",
-		Auth:         &Auth{Verifier: h.keys.verifier(), Apps: []string{app, other}, QueryParameter: "access_token"},
-		Handler:      h.gw.Handle,
+		Auth:    &Auth{Verifier: h.keys.verifier(), Apps: []string{app, other}, QueryParameter: "access_token"},
+		Handler: h.gw.Handle, MaxFrameBytes: 1024 * 8,
 		ErrorPayload: ErrorPayload,
 		Observe:      metrics.Observe,
 		Node:         "node-1",
@@ -190,6 +190,10 @@ func (h *harness) answer(ctx context.Context, req dove.Message) (dove.Message, e
 	case "4":
 		<-ctx.Done()
 		return dove.Message{}, ctx.Err()
+	case "6":
+		return dove.Message{Payload: make([]byte, 1025)}, nil
+	case "7":
+		return dove.Message{Payload: make([]byte, 1024)}, nil
 	case "5":
 		return dove.Message{Payload: make([]byte, 8192)}, nil
 	}

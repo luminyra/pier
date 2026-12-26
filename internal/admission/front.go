@@ -48,6 +48,7 @@ type Front struct {
 	*moor.Server
 	cfg     Config
 	limiter *limiter
+	auth    moor.Authenticator // of Guard, which checks what a request carries
 	http    *http.Server
 	failed  chan error
 	open    atomic.Int64 // connections of the WebSocket listener, of any kind
@@ -203,9 +204,13 @@ type conn struct {
 	web    bool
 	closed func() // may be nil
 
-	once    sync.Once
-	place   atomic.Pointer[place]
-	refused atomic.Bool
+	once     sync.Once
+	gone     atomic.Bool
+	place    atomic.Pointer[place]
+	refused  atomic.Bool
+	upgraded atomic.Bool
+	// who is what the request said, until moor asks for it.
+	who atomic.Pointer[moor.Identity]
 }
 
 type connKey struct{}
@@ -221,6 +226,7 @@ func (c *conn) RemoteAddr() net.Addr { return addr{c.Conn.RemoteAddr(), c} }
 func (c *conn) Close() error {
 	err := c.Conn.Close()
 	c.once.Do(func() {
+		c.gone.Store(true)
 		if p := c.place.Load(); p != nil {
 			p.leave()
 		}
@@ -229,6 +235,14 @@ func (c *conn) Close() error {
 		}
 	})
 	return err
+}
+
+// hold keeps p until the connection closes, which it may have already.
+func (c *conn) hold(p *place) {
+	c.place.Store(p)
+	if c.gone.Load() {
+		p.leave()
+	}
 }
 
 // Write fails once the connection was refused, so that moor's own refusal,
@@ -244,18 +258,9 @@ func (c *conn) Write(b []byte) (int, error) {
 // Close frame and, over a WebSocket, the close code that moor gives it, and
 // waits a moment for the client to close. moor closes the connection after.
 func (c *conn) refuse(e *Error) {
-	text := e.Reason.text()
-	b := moor.AppendFrame(nil, moor.CloseFrame(moor.ReasonOverloaded, text))
-	if c.web {
-		// The texts are short, so that one byte tells each length.
-		code := binary.BigEndian.AppendUint16(nil, 4000+uint16(moor.ReasonOverloaded))
-		b = append([]byte{0x82, byte(len(b))}, b...)   //nolint:gosec // see above
-		b = append(b, 0x88, byte(len(code)+len(text))) //nolint:gosec // see above
-		b = append(append(b, code...), text...)
-	}
 	now := time.Now()
 	_ = c.SetWriteDeadline(now.Add(linger))
-	_, err := c.Conn.Write(b)
+	_, err := c.Conn.Write(c.goodbye(e))
 	c.refused.Store(true)
 	if err != nil {
 		return
@@ -265,6 +270,30 @@ func (c *conn) refuse(e *Error) {
 	}
 	_ = c.SetReadDeadline(now.Add(linger))
 	_, _ = io.Copy(io.Discard, io.LimitReader(c.Conn, 64<<10))
+}
+
+// goodbye is the Close frame that tells e.
+func (c *conn) goodbye(e *Error) []byte {
+	text := e.Reason.text()
+	b := moor.AppendFrame(nil, moor.CloseFrame(moor.ReasonOverloaded, text))
+	if c.web {
+		// The texts are short, so that one byte tells each length.
+		code := binary.BigEndian.AppendUint16(nil, 4000+uint16(moor.ReasonOverloaded))
+		b = append([]byte{0x82, byte(len(b))}, b...)   //nolint:gosec // see above
+		b = append(b, 0x88, byte(len(code)+len(text))) //nolint:gosec // see above
+		b = append(append(b, code...), text...)
+	}
+	return b
+}
+
+// end closes a connection that lost its place to another while it signed in.
+func (c *conn) end(e *Error) {
+	if !c.web || c.upgraded.Load() {
+		_ = c.SetWriteDeadline(time.Now().Add(linger))
+		_, _ = c.Conn.Write(c.goodbye(e))
+		c.refused.Store(true)
+	}
+	_ = c.Close()
 }
 
 // tcpListener counts connections as it accepts them. A refused one is told
@@ -286,7 +315,8 @@ func (l *tcpListener) Accept() (net.Conn, error) {
 			_ = raw.Close()
 			continue
 		}
-		p, refusal := l.f.limiter.enter(sourceOf(peer.Addr()))
+		c := &conn{Conn: l.f.secure(raw)}
+		p, refusal := l.f.limiter.enter(sourceOf(peer.Addr()), c.end)
 		if refusal != nil {
 			if l.f.cfg.TLS == nil {
 				_ = raw.SetWriteDeadline(time.Now().Add(linger))
@@ -295,8 +325,7 @@ func (l *tcpListener) Accept() (net.Conn, error) {
 			_ = raw.Close()
 			continue
 		}
-		c := &conn{Conn: l.f.secure(raw)}
-		c.place.Store(p)
+		c.hold(p)
 		return c, nil
 	}
 }
@@ -356,7 +385,7 @@ func (f *Front) serveWS(rw http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no connection", http.StatusInternalServerError)
 		return
 	}
-	from, known := source(r, f.cfg.Proxies)
+	from, known := sourceIn(r, f.cfg.Proxies)
 	if len(f.cfg.Proxies) == 0 && r.Header.Get(pass.HeaderClientIP) != "" {
 		f.hint.Do(func() {
 			f.cfg.Logger.Warn("a request says where it comes from, as those of a gateway do, but listen.trusted_proxies is empty: every client of a gateway counts as one source")
@@ -364,10 +393,19 @@ func (f *Front) serveWS(rw http.ResponseWriter, r *http.Request) {
 	}
 	var p *place
 	var refusal *Error
-	if known {
-		p, refusal = f.limiter.enter(from)
-	} else {
+	if !known {
 		refusal = f.limiter.refuse(UnknownSource)
+	} else if id, err := f.carried(r); err == nil {
+		// It does not wait: those that do cannot keep it out.
+		if p, refusal = f.limiter.signedIn(from, id.User, id.Device); refusal == nil {
+			c.who.Store(&id)
+		}
+	} else if errors.Is(err, moor.ErrNoCredentials) {
+		p, refusal = f.limiter.enter(from, c.end)
+	} else {
+		// moor refuses it, and reports it, without a place.
+		f.ServeHTTP(w, r)
+		return
 	}
 	if refusal != nil {
 		status := refusal.HTTPStatus()
@@ -378,8 +416,9 @@ func (f *Front) serveWS(rw http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	c.place.Store(p)
+	c.hold(p)
 	defer func() {
+		c.who.Store(nil)
 		if !w.hijacked {
 			c.place.Store(nil)
 			p.leave()
@@ -390,13 +429,32 @@ func (f *Front) serveWS(rw http.ResponseWriter, r *http.Request) {
 
 func (w *writer) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	c, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
-	w.hijacked = err == nil
+	if w.hijacked = err == nil; w.hijacked {
+		if own, ok := c.(*conn); ok {
+			own.upgraded.Store(true)
+		}
+	}
 	return c, rw, err
 }
 
 // Guard returns an Authenticator that also applies the limits of those who
 // have signed in.
-func (f *Front) Guard(next moor.Authenticator) moor.Authenticator { return &guard{next, f} }
+func (f *Front) Guard(next moor.Authenticator) moor.Authenticator {
+	f.auth = next
+	return &guard{next, f}
+}
+
+// carried returns who the credentials of a request are of. It fails with
+// moor.ErrNoCredentials for one that carries none.
+func (f *Front) carried(r *http.Request) (moor.Identity, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), f.cfg.AuthTimeout)
+	defer cancel()
+	id, err := f.auth.Authenticate(ctx, moor.Handshake{Transport: "ws", Request: r, TLS: r.TLS})
+	if err == nil && (id.User == "" || id.Device == "") {
+		err = errors.New("pier: an identity without a user or a device")
+	}
+	return id, err
+}
 
 type guard struct {
 	next moor.Authenticator
@@ -404,6 +462,13 @@ type guard struct {
 }
 
 func (g *guard) Authenticate(ctx context.Context, h moor.Handshake) (moor.Identity, error) {
+	if h.Request != nil && h.Credentials == nil {
+		if c, ok := h.Request.Context().Value(connKey{}).(*conn); ok {
+			if who := c.who.Load(); who != nil {
+				return *who, nil // checked, and counted, a moment ago
+			}
+		}
+	}
 	id, err := g.next.Authenticate(ctx, h)
 	if err != nil || h.Current != nil {
 		return id, err
