@@ -485,11 +485,10 @@ func (g *guard) Authenticate(ctx context.Context, h moor.Handshake) (moor.Identi
 	if c == nil {
 		return moor.Identity{}, errors.New("pier: a connection of no listener")
 	}
-	p := c.place.Load()
-	if p == nil {
-		return moor.Identity{}, errClosed
+	err = &Error{Reason: WaitedLongest}
+	if p := c.place.Load(); p != nil {
+		err = p.admit(id.User, id.Device)
 	}
-	err = p.admit(id.User, id.Device)
 	if refusal, ok := errors.AsType[*Error](err); ok && upgraded {
 		c.refuse(refusal)
 	}

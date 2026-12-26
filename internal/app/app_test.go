@@ -289,9 +289,17 @@ connections = { max_waiting_per_source = 1, max_per_user = 1 }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, status, err := from("192.0.2.1"); err == nil || status != http.StatusTooManyRequests {
-		t.Fatalf("a second that waits: %d %v", status, err)
+	// A second that waits behind the address takes the place of the first.
+	first := one
+	if one, _, err = from("192.0.2.1"); err != nil {
+		t.Fatal(err)
 	}
+	if fr, err := first.Next(moor.KindClose); err != nil {
+		t.Fatal(err)
+	} else if reason, _ := moor.ParseClose(fr.Payload); reason != moor.ReasonOverloaded {
+		t.Fatalf("the first that waits: %v", reason)
+	}
+	first.Discard()
 	if err := one.Auth(w.token("ada", "sid-1", "dev-1", "ios", time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +321,7 @@ connections = { max_waiting_per_source = 1, max_per_user = 1 }
 			t.Fatalf("places not given back: %s", body)
 		}
 	}
-	if _, body := get(t, admin+"/metrics"); !strings.Contains(body, `reason="waiting"`) || !strings.Contains(body, `reason="user"`) || !strings.Contains(body, `moor_close_reason="overloaded"`) {
+	if _, body := get(t, admin+"/metrics"); !strings.Contains(body, `reason="waited_longest"`) || !strings.Contains(body, `reason="user"`) || !strings.Contains(body, `moor_close_reason="overloaded"`) {
 		t.Fatalf("metrics:\n%s", body)
 	}
 	if n := strings.Count(p.log.String(), "connections refused"); n != 1 {

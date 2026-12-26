@@ -140,7 +140,8 @@ type Connections struct {
 	// beyond it takes the place of the one that waits longest.
 	MaxWaiting int `toml:"max_waiting" env:"MAX_WAITING" default:"1000"`
 	// MaxWaitingPerSource bounds the connections of one source that have
-	// not signed in yet. A source is an IPv4 address or an IPv6 /64.
+	// not signed in yet; there, too, the one that waits longest makes room.
+	// A source is an IPv4 address or an IPv6 /64.
 	MaxWaitingPerSource int `toml:"max_waiting_per_source" env:"MAX_WAITING_PER_SOURCE" default:"20"`
 	// MaxWaitingPerNetwork bounds those of one IPv6 /56, which one home or
 	// office commonly has.

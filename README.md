@@ -192,7 +192,7 @@ timeout = "2s"
 Each node bounds its connections by `connections.max_*`. A source is an IPv4 address, or the /64 of an IPv6 address. As a home or an office may have 256 of those, the /56 they are in, a network, has limits of its own.
 
 - **Before the sign-in** a connection counts against `max_waiting`, `max_waiting_per_source` and `max_waiting_per_network`, for `auth_timeout` at most. Once signed in it counts against `max_per_source`, `max_per_network` and `max_per_user` instead, so many users may share the address of a company or a carrier.
-- **Nobody is kept out by those who wait.** When `max_waiting` are signing in, a new connection takes the place of the one that waits longest. A client whose upgrade request carries a valid token never waits: on a full node it takes such a place too, and is refused only when all of `max_total` have signed in.
+- **Nobody is kept out by those who wait.** When `max_waiting` are signing in, a new connection takes the place of the one that waits longest. So it does within a source and a network, which keeps one client from locking out the others behind its address. A client whose upgrade request carries a valid token never waits: on a full node it takes such a place too, and is refused only when all of `max_total` have signed in.
 - **Where a connection comes from** is its peer, or what a gateway in `listen.trusted_proxies` says. Name the gateway there: without it, all its clients count as one source. Behind a load balancer that hides addresses and says nothing, set the limits per source and network to 0.
 - **Too many devices of a user** refuse the new one and leave the others alone: closing the oldest would have two devices push each other out. A device that connects again is let in although its connection of before has not ended yet, up to twice `max_per_user` connections in all.
 - **A refused client** should back off and try again. Before the upgrade it gets 429, or 503 for `max_total`, with `Retry-After`; after its Auth frame, or when another takes its place, a Close frame with reason 7 (overloaded) and the WebSocket close code 4007.
@@ -451,7 +451,7 @@ Unsigned identity forwarding emits a warning on startup and each configuration r
 | `moor_connection_events_total` | `moor_event`, `moor_close_reason`, `moor_transport` | `connected`, `disconnected`, `refused`, `overflow` and `refresh-failed`. |
 | `moor_messages_dropped_total` | | Pushes this node's inbox dropped because it fell behind. |
 | `pier_request_duration_seconds` | `service`, `code` | Every request, `code` being `OK`, a pier code or the backend's; past 64 distinct backend codes, or for one longer than 64 bytes, `OTHER`. |
-| `pier_connections_refused_total` | `reason` | Connections refused by `connections.max_*`: `total`, `waiting`, `source` or `user`, `waited_longest` for one that lost its place to another while it signed in, or `unknown_source` for a gateway's that does not say where it comes from. |
+| `pier_connections_refused_total` | `reason` | Connections refused by `connections.max_*`: `total`, `source` or `user`, `waited_longest` for one that lost its place to another while it signed in, or `unknown_source` for a gateway's that does not say where it comes from. |
 | `pier_kicks_total` | `event` | Kicks that ward's events caused, by event type, from NATS or by webhook. |
 | `pier_webhooks_total` | `status` | Webhooks received and the status answered. |
 | `go_*` | | Go runtime memory, allocations, goroutines, GC goal and limits, as the OpenTelemetry conventions name them. |

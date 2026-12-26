@@ -6,7 +6,6 @@ package admission
 
 import (
 	"container/list"
-	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -22,7 +21,9 @@ type Limits struct {
 	// have signed in.
 	Waiting int
 	// WaitingPerSource bounds those of one source that have not signed in,
-	// and WaitingPerNetwork those of one IPv6 /56.
+	// and WaitingPerNetwork those of one IPv6 /56. There, too, a new one
+	// takes the place of the one that waits longest, so that one client
+	// keeps out nobody else behind its address.
 	WaitingPerSource, WaitingPerNetwork int
 	// PerSource bounds those of one source that have, and PerNetwork those
 	// of one IPv6 /56.
@@ -40,7 +41,6 @@ type Reason string
 // The reasons of a refusal.
 const (
 	Total         Reason = "total"
-	Waiting       Reason = "waiting"
 	WaitedLongest Reason = "waited_longest"
 	Source        Reason = "source"
 	User          Reason = "user"
@@ -52,8 +52,6 @@ func (r Reason) text() string {
 	switch r {
 	case WaitedLongest:
 		return "too many connections are signing in, and this one waited longest"
-	case Waiting:
-		return "too many connections from this address are signing in"
 	case Source:
 		return "too many connections from this address"
 	case User:
@@ -79,9 +77,6 @@ func (e *Error) HTTPStatus() int {
 	}
 	return http.StatusTooManyRequests
 }
-
-// errClosed reports that the connection ended before it signed in.
-var errClosed = errors.New("pier: the connection closed while it signed in")
 
 // Stats are the connections that hold a place, for tests and /status.
 type Stats struct {
@@ -145,13 +140,14 @@ func (l *limiter) refuse(r Reason) *Error {
 // called, on a goroutine of its own, should another take the place.
 func (l *limiter) enter(from source, ended func(*Error)) (*place, *Error) {
 	l.mu.Lock()
-	if from.over(l.waiting, l.limits.WaitingPerSource, l.limits.WaitingPerNetwork) {
-		l.mu.Unlock()
-		return nil, l.refuse(Waiting)
-	}
 	var out *place
-	if over(l.queue.Len(), l.limits.Waiting) || over(l.total, l.limits.Total) {
-		if out = l.oldest(); out == nil {
+	switch {
+	case over(l.waiting[from.address], l.limits.WaitingPerSource):
+		out = l.oldest(func(p *place) bool { return p.from.address == from.address })
+	case from.over(l.waiting, 0, l.limits.WaitingPerNetwork):
+		out = l.oldest(func(p *place) bool { return p.from.network == from.network })
+	case over(l.queue.Len(), l.limits.Waiting) || over(l.total, l.limits.Total):
+		if out = l.oldest(anyone); out == nil {
 			l.mu.Unlock()
 			return nil, l.refuse(Total)
 		}
@@ -175,7 +171,7 @@ func (l *limiter) signedIn(from source, user, device string) (*place, *Error) {
 	}
 	var out *place
 	if over(l.total, l.limits.Total) {
-		if out = l.oldest(); out == nil {
+		if out = l.oldest(anyone); out == nil {
 			l.mu.Unlock()
 			return nil, l.refuse(Total)
 		}
@@ -188,16 +184,18 @@ func (l *limiter) signedIn(from source, user, device string) (*place, *Error) {
 	return p, nil
 }
 
-// oldest takes its place from the connection that waits longest, and returns
-// it, or nil when none waits. l.mu is held.
-func (l *limiter) oldest() *place {
-	first := l.queue.Front()
-	if first == nil {
-		return nil
+func anyone(*place) bool { return true }
+
+// oldest takes its place from the connection that waits longest of those that
+// of picks, and returns it, or nil when none waits. l.mu is held.
+func (l *limiter) oldest(of func(*place) bool) *place {
+	for at := l.queue.Front(); at != nil; at = at.Next() {
+		if p, _ := at.Value.(*place); of(p) {
+			l.gone(p)
+			return p
+		}
 	}
-	p, _ := first.Value.(*place)
-	l.gone(p)
-	return p
+	return nil
 }
 
 // end tells the connection of a place that it was taken.
@@ -267,14 +265,15 @@ func (l *limiter) settle(p *place, user, device string) {
 }
 
 // admit moves the connection from those that sign in to those of user. A
-// refused one keeps its place until it closes.
+// refused one keeps its place until it closes. One that lost its place while
+// its credentials were checked is told so, and not that they are no good.
 func (p *place) admit(user, device string) error {
 	l := p.l
 	l.mu.Lock()
 	switch {
 	case p.left:
 		l.mu.Unlock()
-		return errClosed
+		return &Error{Reason: WaitedLongest}
 	case p.user != "":
 		l.mu.Unlock()
 		return nil

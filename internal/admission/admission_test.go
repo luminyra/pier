@@ -129,25 +129,31 @@ func empty(t *testing.T, f *Front) {
 func TestWaitingPerSource(t *testing.T) {
 	f, c := start(t, Limits{WaitingPerSource: 2}, "127.0.0.1")
 	a, _ := f.dial(t, "Identity-Client-Ip", "192.0.2.1")
-	if _, status := f.dial(t, "Identity-Client-Ip", "192.0.2.1"); status != 101 {
-		t.Fatal(status)
-	}
-	if _, status := f.dial(t, "Identity-Client-Ip", "192.0.2.1"); status != http.StatusTooManyRequests || c.of(Waiting) != 1 {
-		t.Fatalf("third: %d, %d counted", status, c.of(Waiting))
-	}
-	if _, status := f.dial(t, "Identity-Client-Ip", "192.0.2.2"); status != 101 {
+	other, status := f.dial(t, "Identity-Client-Ip", "192.0.2.2")
+	if status != 101 {
 		t.Fatalf("another source: %d", status)
 	}
-	// Who signs in makes room.
-	if fr := signIn(t, a, "ada/1"); fr.Kind != moor.KindAuthOK {
+	f.dial(t, "Identity-Client-Ip", "192.0.2.1")
+	// A third takes the place of the first behind the address, which is told
+	// to come back later, and signs in: those that say nothing do not keep it
+	// out. The other source is left alone.
+	third, status := f.dial(t, "Identity-Client-Ip", "192.0.2.1")
+	if status != 101 {
+		t.Fatalf("third: %d", status)
+	}
+	if fr := signIn(t, third, "ada/1"); fr.Kind != moor.KindAuthOK {
 		t.Fatal(fr.Kind)
 	}
-	if _, status := f.dial(t, "Identity-Client-Ip", "192.0.2.1"); status != 101 {
-		t.Fatalf("after a sign-in: %d", status)
+	if r, _ := moor.ParseClose(next(t, a).Payload); r != moor.ReasonOverloaded || c.of(WaitedLongest) != 1 {
+		t.Fatal(r, c.n)
+	}
+	if fr := signIn(t, other, "bob/1"); fr.Kind != moor.KindAuthOK {
+		t.Fatalf("another source: %s", fr.Kind)
 	}
 	// Those that never sign in are closed, and give their places back.
 	eventually(t, "the silent ones closed", func() bool { return f.Admission().Waiting == 0 })
-	_ = a.Close()
+	_ = third.Close()
+	_ = other.Close()
 	empty(t, f)
 }
 
@@ -281,12 +287,14 @@ func TestUnknownSource(t *testing.T) {
 	}
 	// IPv6 addresses of one /64 are one source.
 	f, _ = start(t, Limits{WaitingPerSource: 1}, "127.0.0.1")
-	f.dial(t, "Identity-Client-Ip", "2001:db8::1")
-	if _, status := f.dial(t, "Identity-Client-Ip", "2001:db8::2"); status != http.StatusTooManyRequests {
-		t.Fatalf("the same /64: %d", status)
+	first, _ := f.dial(t, "Identity-Client-Ip", "2001:db8::1")
+	f.dial(t, "Identity-Client-Ip", "2001:db8:0:1::1")
+	if n := f.Admission().Waiting; n != 2 {
+		t.Fatalf("another /64: %d wait", n)
 	}
-	if _, status := f.dial(t, "Identity-Client-Ip", "2001:db8:0:1::1"); status != 101 {
-		t.Fatalf("another /64: %d", status)
+	f.dial(t, "Identity-Client-Ip", "2001:db8::2")
+	if r, _ := moor.ParseClose(next(t, first).Payload); r != moor.ReasonOverloaded || f.Admission().Waiting != 2 {
+		t.Fatalf("the same /64: %v, %d wait", r, f.Admission().Waiting)
 	}
 }
 
@@ -300,15 +308,14 @@ func TestToldOnceAMinute(t *testing.T) {
 	})
 	now := time.Unix(1e9, 0)
 	l.now = func() time.Time { return now }
-	if _, err := l.enter(source{address: "a"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	for range 100 {
-		_, _ = l.enter(source{address: "a"}, nil)
+	for range 101 {
+		if _, err := l.enter(source{address: "a"}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	now = now.Add(time.Minute)
 	_, _ = l.enter(source{address: "a"}, nil)
-	if n != 101 || len(told) != 2 || told[0][Waiting] != 1 || told[1][Waiting] != 100 {
+	if n != 101 || len(told) != 2 || told[0][WaitedLongest] != 1 || told[1][WaitedLongest] != 100 {
 		t.Fatalf("%d counted, told %v", n, told)
 	}
 }
@@ -338,8 +345,9 @@ func TestPlace(t *testing.T) {
 	if l.stats() != (Stats{}) || len(l.waiting)+len(l.sources)+len(l.users) != 0 {
 		t.Fatalf("%+v", l)
 	}
-	if err := first.admit("ada", "1"); !errors.Is(err, errClosed) {
-		t.Fatal(err)
+	// Not an error of the credentials, after which a client signs out.
+	if e, ok := errors.AsType[*Error](first.admit("ada", "1")); !ok || e.Reason != WaitedLongest {
+		t.Fatal(e)
 	}
 }
 
@@ -496,7 +504,7 @@ func TestTokenInRequest(t *testing.T) {
 	if _, status := f.dial(t, "Authorization", "bad"); status != http.StatusUnauthorized {
 		t.Fatal(status)
 	}
-	if s := f.Admission(); s.Total != 3 || s.Waiting != 1 || c.of(Waiting) != 0 {
+	if s := f.Admission(); s.Total != 3 || s.Waiting != 1 || c.of(WaitedLongest) != 0 {
 		t.Fatalf("%+v %v", s, c.n)
 	}
 }
@@ -512,7 +520,7 @@ func TestNetwork(t *testing.T) {
 				h = append(h, header[0], string("abcd"[i])+"/1")
 			}
 			want := 101
-			if i == 3 {
+			if i == 3 && header != nil {
 				want = http.StatusTooManyRequests
 			}
 			if _, status := f.dial(t, h...); status != want {
@@ -520,7 +528,7 @@ func TestNetwork(t *testing.T) {
 			}
 		}
 	}
-	if c.of(Waiting) != 1 || c.of(Source) != 1 {
+	if c.of(WaitedLongest) != 1 || c.of(Source) != 1 {
 		t.Fatal(c.n)
 	}
 	if _, status := f.dial(t, "Identity-Client-Ip", "2001:db8:0:100::1"); status != 101 {
