@@ -192,8 +192,11 @@ type Limits struct {
 // Ward is how pier hears of ward's events: from NATS JetStream, where ward
 // publishes them, or from webhooks, or both.
 type Ward struct {
-	Events  Events  `toml:"events" env:"EVENTS" reload:"restart"`
-	Webhook Webhook `toml:"webhook" env:"WEBHOOK"`
+	// TokenTTL is ward's tokens.access_ttl: for so long pier remembers what
+	// ward ended, and refuses the tokens from before.
+	TokenTTL time.Duration `toml:"token_ttl" env:"TOKEN_TTL" default:"15m" reload:"restart"`
+	Events   Events        `toml:"events" env:"EVENTS" reload:"restart"`
+	Webhook  Webhook       `toml:"webhook" env:"WEBHOOK"`
 }
 
 // Events consumes the events that ward publishes to JetStream, with its

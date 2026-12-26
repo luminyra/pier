@@ -106,10 +106,11 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `connections.max_per_user` | 10 | Connected devices of one user or machine of an app. |
 | `drain.rate` | spread over 80% of the shutdown time | Connections per second asked to reconnect when the node stops. |
 | `drain.hint` | none | Text of those Close frames, such as another address. |
+| `ward.token_ttl` | `15m` | ward's `tokens.access_ttl`: how long pier refuses the tokens of sessions that ended and users that were disabled or deleted. |
 | `ward.events.disabled` | false | Stops consuming ward's events from NATS. |
 | `ward.events.stream` | `WARD_EVENTS` | ward's JetStream stream. pier waits for it to exist. |
 | `ward.events.subject_prefix` | `ward.events` | ward's `nats.subject_prefix`. |
-| `ward.events.group` | `pier` | The durable consumer that pier's nodes share. |
+| `ward.events.group` | `pier` | The durable consumer that pier's nodes share, and the start of the name of each node's own, `<group>-ended-<node>`. |
 | `ward.webhook.address` | none | Listener for ward's webhooks, such as `:8080`, for a ward that does not publish to NATS. Empty turns webhooks off. Must differ from `admin.address`. |
 | `ward.webhook.path` | `/hooks/ward` | Path ward posts to. |
 | `ward.webhook.secrets` | none | Secrets (`whsec_…`) of webhooks that take the events of every app; list the new one too while rotating. |
@@ -414,6 +415,8 @@ pier closes connections when ward ends what they stand for, on every node, by th
 | `machine.deleted`, `machine.updated` with `disabled: true` | All connections of the machine, such as an agent, to the app, with the same reasons. |
 
 An event never closes another app's connections. Apps that share a pool of users each hear of every change to its users, so a user deleted or disabled in the pool gets one event per app, and each closes that app's connections. Events may come twice; closing a closed session does nothing.
+
+**A closed connection stays closed.** The access token of a session that ended is good until it expires, and would let the client straight back in. pier remembers what ward ended for `ward.token_ttl` and refuses such tokens with 401. For this each node reads the events over a consumer of its own, `<group>-ended-<node>`, which it makes anew at each start from as far back; one that is not used goes after an hour. NATS permissions have to let pier create, delete and read it. By webhook alone, only the node that the webhook reaches remembers, and until it restarts.
 
 **From NATS** (recommended). With its `nats` setting, ward publishes every event to the JetStream stream `WARD_EVENTS`, on `ward.events.<app>.<type>`. Point ward at pier's NATS cluster, and pier's nodes consume the stream through one durable consumer that they share (`ward.events.group`), so one node acts on each event, from the moment the consumer is first created. pier starts without the stream and consumes it once ward has created it, also after the stream was deleted. An event that fails is redelivered until it is handled, up to five minutes apart. pier's NATS user needs to read the stream and create its consumer; `ward.events.disabled: true` turns this off.
 

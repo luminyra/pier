@@ -260,6 +260,9 @@ func (c *Config) validateLimits(p *veto.Collector) {
 }
 
 func (c *Config) validateWard(p *veto.Collector) {
+	if c.Ward.TokenTTL <= 0 || c.Ward.TokenTTL > 24*time.Hour {
+		p.Addf("ward.token_ttl", "must be ward's tokens.access_ttl, up to 24h")
+	}
 	if e := c.Ward.Events; !e.Disabled {
 		if !ValidToken(e.Stream) || strings.ContainsAny(e.Stream, "/\\") {
 			p.Addf("ward.events.stream", "must be a stream name of letters, digits, '-' and '_'")

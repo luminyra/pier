@@ -84,7 +84,7 @@ connections = { idle_timeout = "-1s", max_frame_bytes = -1, queue_size = -1, max
 drain = { rate = -1 }
 services = [{ id = 0, name = "chat" }, { id = 1, name = "chat", subject = "a b", timeout = "3s" }, { id = 1, name = "" }]
 limits = { rate = 1, burst = -1, max_sessions = 0 }
-ward = { events = { stream = "a.b", subject_prefix = "ward.>", group = "x y" }, webhook = { address = "127.0.0.1:9901", path = "hooks", secrets = ["whsec_not base64!"], app_secrets = { app-9 = [] } } }
+ward = { token_ttl = "0s", events = { stream = "a.b", subject_prefix = "ward.>", group = "x y" }, webhook = { address = "127.0.0.1:9901", path = "hooks", secrets = ["whsec_not base64!"], app_secrets = { app-9 = [] } } }
 `
 	_, err := load(t, bad, nil)
 	if err == nil {
@@ -93,7 +93,7 @@ ward = { events = { stream = "a.b", subject_prefix = "ward.>", group = "x y" }, 
 	for _, field := range []string{"node", "listen.tcp", "allowed_origins[2]", "tls", "rpc_prefix", "push_prefix", "routes.bucket", "routes.replicas",
 		"routes.ttl", "idle_timeout", "max_frame_bytes", "queue_size", "max_concurrency", "max_total", "max_waiting", "max_waiting_per_network", "max_per_network", "max_waiting_per_source", "max_per_source", "max_per_user", "trusted_proxies[1]", "drain.rate", "services[0].id",
 		"services[1].name", "services[1].subject", "services[1].timeout", "services[2].id", "services[2].name", "limits",
-		"max_sessions", "ward.events.stream", "ward.events.subject_prefix", "ward.events.group",
+		"max_sessions", "ward.token_ttl", "ward.events.stream", "ward.events.subject_prefix", "ward.events.group",
 		"ward.webhook.address", "ward.webhook.path", "ward.webhook.secrets", "ward.webhook.app_secrets.app-9"} {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("no problem with %s in\n%v", field, err)

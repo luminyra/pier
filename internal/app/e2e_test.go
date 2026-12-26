@@ -332,7 +332,7 @@ func TestEndToEnd(t *testing.T) {
 	secret := hail.NewSecret()
 	publish := wardStream(t, natsURL)
 	p := startPier(t, config(natsURL, w.url, secret.Encode()))
-	waitLog(t, p.log, `"msg":"subscribed"`)
+	waitSubscribed(t, p, 2)
 
 	// A phone over TCP.
 	phone, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())

@@ -209,6 +209,7 @@ func newService(c *ioc.Container) (*Service, error) {
 	verifier, listen := c.Need[*ward.Verifier](), c.Need[listenTLS]()
 	nc := c.Need[natsConn]().Conn
 
+	ended := &ward.Ended{TTL: cfg.Ward.TokenTTL + cfg.Auth.Leeway}
 	server := &moor.Server{
 		CheckOrigin:    checkOrigin(cfg.Listen.AllowedOrigins),
 		Node:           node,
@@ -238,12 +239,13 @@ func newService(c *ioc.Container) (*Service, error) {
 			PerSource: k.MaxPerSource, PerNetwork: k.MaxPerNetwork, PerUser: k.MaxPerUser},
 		Refused: metrics.Refused, Logger: logger,
 	})
-	server.Auth = front.Guard(&gateway.Auth{Verifier: verifier, Apps: cfg.Auth.Apps, QueryParameter: queryParameter(cfg.Auth.QueryParameter)})
+	server.Auth = front.Guard(&gateway.Auth{Verifier: verifier, Ended: ended, Apps: cfg.Auth.Apps, QueryParameter: queryParameter(cfg.Auth.QueryParameter)})
 	gw := gateway.New(gateway.Options{
 		Node: node, Requester: oteldove.Requester(ins, c.Need[*dovenats.Exchange]()), MaxReply: cmp.Or(cfg.Connections.MaxFrameBytes, 64<<10), Metrics: metrics, Logger: logger,
 	})
 	server.Handler = gw.Handle
 	kicks := gateway.NewKicks(routerKicker{server}, cfg.Auth.Apps, metrics, logger)
+	kicks.Ended = ended
 	webhooks := gateway.NewWebhooks(kicks, logger)
 
 	// The services, limits, identity secret and webhook secrets apply at
@@ -316,7 +318,11 @@ func newService(c *ioc.Container) (*Service, error) {
 		}
 		// Stopped at once, so that a kick under way takes no time from the
 		// drain of the connections.
-		connections = srv.Together(connections, srv.Serve("ward-events", consumer))
+		remember, err := newEndedConsumer(c.Need[jetstream.JetStream](), events, node, ended, logger)
+		if err != nil {
+			return nil, fmt.Errorf("ward's events: %w", err)
+		}
+		connections = srv.Together(connections, srv.Serve("ward-events", consumer), srv.Serve("ward-ended", remember))
 	}
 	service.Add(connections)
 	if hook := cfg.Ward.Webhook; hook.Address != "" {

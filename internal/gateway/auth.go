@@ -29,6 +29,9 @@ type Authenticator interface {
 // gateway writes, signed, into every request it forwards.
 type Auth struct {
 	Verifier Authenticator
+	// Ended, when set, has the tokens refused of sessions that ward ended and
+	// of users that it disabled or deleted, which are good until they expire.
+	Ended *ward.Ended
 	// Apps lists the accepted app IDs.
 	Apps []string
 	// QueryParameter names the query parameter of a WebSocket upgrade that
@@ -67,6 +70,9 @@ func (a *Auth) Authenticate(ctx context.Context, h moor.Handshake) (moor.Identit
 	claims, _ := seal.FromContext(verified)
 	if !ok || claims == nil {
 		return moor.Identity{}, authError(seal.ErrUnauthenticated)
+	}
+	if err := a.Ended.Check(who); err != nil {
+		return moor.Identity{}, authError(err)
 	}
 	// On a refresh moor compares the user, which names the app, the
 	// device, platform and session.

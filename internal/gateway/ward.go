@@ -24,6 +24,10 @@ type Kicker interface {
 // NATS, through Events with ward.NewConsumer, or by webhook, through
 // Webhooks.
 type Kicks struct {
+	// Ended, when set, is told before the connections close, so that a
+	// client is not back at once with a token from before.
+	Ended *ward.Ended
+
 	kicker  Kicker
 	apps    []string
 	metrics *Metrics
@@ -44,7 +48,21 @@ func NewKicks(kicker Kicker, apps []string, metrics *Metrics, logger *slog.Logge
 // Events are the functions that act on ward's events. A failed kick returns
 // its error, so that the event comes again; kicks are idempotent.
 func (k *Kicks) Events() ward.Events {
-	return ward.Events{User: k.user, Machine: k.machine, SessionEnded: k.sessionEnded}
+	kick := ward.Events{User: k.user, Machine: k.machine, SessionEnded: k.sessionEnded}
+	if k.Ended == nil {
+		return kick
+	}
+	note := k.Ended.Events()
+	return ward.Events{User: both(note.User, kick.User), Machine: both(note.Machine, kick.Machine), SessionEnded: both(note.SessionEnded, kick.SessionEnded)}
+}
+
+func both[M any](first, second func(context.Context, M) error) func(context.Context, M) error {
+	return func(ctx context.Context, m M) error {
+		if err := first(ctx, m); err != nil {
+			return err
+		}
+		return second(ctx, m)
+	}
 }
 
 // sessionEnded closes the session's connections. Connections are keyed by

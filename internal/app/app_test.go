@@ -228,7 +228,7 @@ ward = { events = { group = "pier-test" } }
 `, issuer, appID, w.url, natsURL))
 	waitLog(t, p.log, "no subscription")
 	publish := wardStream(t, natsURL)
-	waitLog(t, p.log, `"msg":"subscribed"`)
+	waitSubscribed(t, p, 2) // one shared by the nodes, one of this node
 
 	phone, err := testclient.TCP(t.Context(), p.addrs["tcp"].String())
 	if err != nil {
@@ -255,11 +255,7 @@ ward = { events = { group = "pier-test" } }
 		t.Fatal(err)
 	}
 	publish = wardStream(t, natsURL)
-	for deadline := time.Now().Add(15 * time.Second); strings.Count(p.log.String(), `"msg":"subscribed"`) < 2; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("not subscribed again\n%s", p.log)
-		}
-	}
+	waitSubscribed(t, p, 4)
 	phone, err = testclient.TCP(t.Context(), p.addrs["tcp"].String())
 	if err != nil {
 		t.Fatal(err)
@@ -356,6 +352,77 @@ services = [{ id = 1, name = "chat" }]
 		<-be.seen
 		if large := n > 4092; large != (string(f.Payload) == `{"code":"PIER_TOO_LARGE"}`) || !large && len(f.Payload) != 4096 {
 			t.Fatalf("%d bytes: flags %d, %d bytes", n, f.Flags, len(f.Payload))
+		}
+	}
+}
+
+// TestEndedStaysOut has clients come back with the token they had when ward
+// ended their session or disabled them, also at a node that started after.
+func TestEndedStaysOut(t *testing.T) {
+	natsURL := startNATS(t)
+	w := startWard(t)
+	publish := wardStream(t, natsURL)
+	node := func(name string) *pier {
+		p := startPier(t, fmt.Sprintf(`
+node = "%s"
+listen = { tcp = "", ws = "127.0.0.1:0" }
+auth = { issuer = "%s", apps = ["%s"], jwks_url = %q }
+nats = { url = %q }
+admin = { disabled = true }
+`, name, issuer, appID, w.url, natsURL))
+		waitSubscribed(t, p, 2)
+		return p
+	}
+	come := func(p *pier, token string) int {
+		t.Helper()
+		c, status, err := testclient.WS(t.Context(), "ws://"+p.addrs["ws"].String()+"/", http.Header{"Authorization": {"Bearer " + token}})
+		if err == nil {
+			c.Discard()
+		}
+		return status
+	}
+	ada, bob := w.token("ada", "sid-1", "dev-1", "ios", time.Hour), w.token("bob", "sid-2", "dev-2", "ios", time.Hour)
+	first := node("node-1")
+	if a, b := come(first, ada), come(first, bob); a != 101 || b != 101 {
+		t.Fatal(a, b)
+	}
+	publish("evt_1", event.SessionEnded, event.SessionData{AppID: appID, UserID: "ada", SessionID: "sid-1", Reason: event.ReasonRevoked})
+	publish("evt_2", event.UserUpdated, event.UserData{AppID: appID, User: event.User{UserID: "bob", Disabled: true}})
+	out := func(p *pier, who, token string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); come(p, token) != http.StatusUnauthorized; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s still gets in\n%s", who, p.log)
+			}
+		}
+	}
+	out(first, "ada", ada)
+	out(first, "bob", bob)
+	if status := come(first, w.token("ada", "sid-3", "dev-1", "ios", time.Hour)); status != 101 {
+		t.Fatalf("ada, signed in again: %d", status)
+	}
+	second := node("node-2")
+	out(second, "ada", ada)
+	out(second, "bob", bob)
+	// The same node, started again, has forgotten nothing.
+	if err := first.stop(); err != nil {
+		t.Fatal(err)
+	}
+	out(node("node-1"), "ada", ada)
+	publish("evt_3", event.UserUpdated, event.UserData{AppID: appID, User: event.User{UserID: "bob"}})
+	for deadline := time.Now().Add(10 * time.Second); come(second, bob) != 101; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("bob, enabled again, stays out")
+		}
+	}
+}
+
+// waitSubscribed waits until pier has subscribed n times to ward's events.
+func waitSubscribed(t *testing.T, p *pier, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); strings.Count(p.log.String(), `"msg":"subscribed"`) < n; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not subscribed %d times\n%s", n, p.log)
 		}
 	}
 }

@@ -26,8 +26,8 @@ require (
 	github.com/luminyra/srv v0.10.0
 	github.com/luminyra/trans/ws v0.5.1
 	github.com/luminyra/veto v0.4.0
-	github.com/luminyra/ward/event v0.4.1-0.20261225132453-ebb39f879226
-	github.com/luminyra/ward/sdk v0.10.1-0.20261225132528-eeaa78b8854e
+	github.com/luminyra/ward/event v0.4.1-0.20261225145814-eff957b56131
+	github.com/luminyra/ward/sdk v0.10.1-0.20261226060225-04a9d3d25b42
 	github.com/nats-io/nats-server/v2 v2.15.4
 	github.com/nats-io/nats.go v1.56.0
 	go.opentelemetry.io/otel v1.48.0
@@ -49,7 +49,7 @@ require (
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
 	github.com/luminyra/conc v0.6.0 // indirect
-	github.com/luminyra/dove/envelope v0.1.1-0.20261225132251-f96718b93dd9 // indirect
+	github.com/luminyra/dove/envelope v0.1.1-0.20261225145438-6a4a9a5d2136 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
 	github.com/luminyra/obs v0.1.3 // indirect
 	github.com/luminyra/rx v0.3.2 // indirect
