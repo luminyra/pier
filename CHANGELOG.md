@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
+Released as `v0.11.0`.
+
 ### Added
 
 - Limits on how many connections there are: `connections.max_total` (10000), `max_waiting` (1000, of those not signed in), `max_waiting_per_source` (20) and `max_waiting_per_network` (60, of an IPv6 /56), `max_per_source` (200, of those signed in) and `max_per_network` (600), and `max_per_user` (10 devices). Those who wait without signing in keep nobody out, neither on the node nor behind their address: the one that waits longest makes room, and is told that the node is overloaded. A refused client is told to back off: 429 or 503 before the upgrade, close reason 7 after. `pier_connections_refused_total` counts them by reason, and `/status` has `admission`. See the README's Connection limits.
