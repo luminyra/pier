@@ -36,6 +36,9 @@ burst = 40
 
 [admin]
 address = "127.0.0.1:9901"
+# Enable the authenticated Deck status route by naming its operator app in Ward.
+# console_app = "deck-operators"
+# console_role = "pier.viewer"
 
 [log]
 level = "debug"

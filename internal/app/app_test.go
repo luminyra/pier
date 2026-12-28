@@ -174,6 +174,9 @@ admin = { address = "127.0.0.1:0" }
 	if code, _ := get(t, "http://"+admin+"/livez"); code != http.StatusOK {
 		t.Fatalf("livez: %d", code)
 	}
+	if code, _ := get(t, "http://"+admin+"/v1/admin/status"); code != http.StatusNotFound {
+		t.Fatalf("Deck status without a console audience: %d", code)
+	}
 }
 
 func TestReload(t *testing.T) {

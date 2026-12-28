@@ -31,6 +31,7 @@ import (
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
+	ward "github.com/luminyra/ward/sdk"
 	natsgo "github.com/nats-io/nats.go"
 )
 
@@ -155,29 +156,58 @@ type statusBody struct {
 	Services        []string        `json:"services"`
 }
 
-func status(node *admission.Front, nodeID, version string, live *conf.Live[config.Config], signing func() bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+func status(node *admission.Front, nodeID, version string, live *conf.Live[config.Config], signing func() bool) func() statusBody {
+	return func() statusBody {
 		stats := node.Stats()
 		body := statusBody{IdentitySigning: signing(), Node: nodeID, Version: version, Connections: stats.Connections, Pending: stats.Pending, Admission: node.Admission(), Services: []string{}}
 		for _, s := range live.Get().Services {
 			body.Services = append(body.Services, fmt.Sprintf("%d %s %s", s.ID, s.Name, s.SubjectOf()))
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
+		return body
 	}
 }
 
-func adminHandler(service *srv.App, metrics http.Handler, allowRemote bool, status http.HandlerFunc) http.Handler {
+func adminHandler(service *srv.App, metrics http.Handler, allowRemote bool, snapshot func() statusBody, console http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /livez", srv.LiveHandler())
 	mux.Handle("GET /readyz", service.ReadyHandler())
 	mux.Handle("GET /metrics", metrics)
-	var h http.Handler = status
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(snapshot())
+	})
 	if !allowRemote {
 		h = loopbackOnly(h)
 	}
 	mux.Handle("GET /status", h)
+	if console != nil {
+		mux.Handle("GET /v1/admin/status", console)
+	}
 	return http.NewCrossOriginProtection().Handler(mux)
+}
+
+func consoleStatus(verifier *ward.Verifier, cfg config.Admin, service *srv.App, snapshot func() statusBody, connected func() bool) http.Handler {
+	read := verifier.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := ward.FromContext(r.Context())
+		if !ok || id.AppID != cfg.ConsoleApp || id.UserID == "" || id.IsMachine() || !id.HasRole(cfg.ConsoleRole) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		// Like /livez, a responding process is live even when it is draining.
+		// Use the readiness probe itself so dependency failures appear as data.
+		body := struct {
+			statusBody
+			Live      bool `json:"live"`
+			Ready     bool `json:"ready"`
+			Connected bool `json:"nats_connected"`
+		}{snapshot(), true, service.Probe(r.Context()) == nil, connected()}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		read.ServeHTTP(w, r)
+	})
 }
 
 // loopbackOnly admits peers on the loopback interface that also name it, which

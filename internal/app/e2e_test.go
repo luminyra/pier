@@ -63,6 +63,11 @@ func (l *logBuffer) String() string {
 // startNATS runs a NATS server with JetStream for the test.
 func startNATS(t testing.TB) string {
 	t.Helper()
+	return startBroker(t).ClientURL()
+}
+
+func startBroker(t testing.TB) *server.Server {
+	t.Helper()
 	s, err := server.NewServer(&server.Options{
 		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
 	})
@@ -74,7 +79,7 @@ func startNATS(t testing.TB) string {
 		t.Fatal("NATS did not start")
 	}
 	t.Cleanup(func() { s.Shutdown(); s.WaitForShutdown() })
-	return s.ClientURL()
+	return s
 }
 
 // ward is the token issuer: it signs tokens and serves their JWKS.

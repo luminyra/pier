@@ -232,6 +232,10 @@ type Webhook struct {
 // Admin is the listener of probes, metrics and status.
 type Admin struct {
 	Address string `toml:"address" env:"ADDRESS" default:"127.0.0.1:9901"`
+	// ConsoleApp enables the Ward-authenticated Deck status endpoint. It uses
+	// a separate audience from the gateway's client connections.
+	ConsoleApp  string `toml:"console_app" env:"CONSOLE_APP"`
+	ConsoleRole string `toml:"console_role" env:"CONSOLE_ROLE" default:"pier.viewer"`
 	// AllowRemote serves /status to peers that are not on the loopback
 	// interface. Probes and /metrics are always served.
 	AllowRemote bool `toml:"allow_remote" env:"ALLOW_REMOTE"`

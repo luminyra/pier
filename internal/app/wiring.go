@@ -296,8 +296,19 @@ func newService(c *ioc.Container) (*Service, error) {
 
 	servers := map[string]func() net.Addr{"tcp": front.TCPAddr, "ws": front.WSAddr}
 	if !cfg.Admin.Disabled {
+		snapshot := status(front, node, w.options.Version, live, gw.IdentitySigning)
+		var console http.Handler
+		if cfg.Admin.ConsoleApp != "" {
+			auth := cfg.Auth
+			auth.Apps = []string{cfg.Admin.ConsoleApp}
+			v, err := newVerifier(auth, c.Need[*workload.Identity]())
+			if err != nil {
+				return nil, srv.UsageError(fmt.Errorf("admin console: %w", err))
+			}
+			console = consoleStatus(v, cfg.Admin, service, snapshot, nc.IsConnected)
+		}
 		admin := srv.HTTP(cfg.Admin.Address, &http.Server{
-			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, status(front, node, w.options.Version, live, gw.IdentitySigning)),
+			Handler:           adminHandler(service, ins.PrometheusHandler(), cfg.Admin.AllowRemote, snapshot, console),
 			ReadHeaderTimeout: readHeaderTimeout,
 			IdleTimeout:       idleTimeout,
 		})

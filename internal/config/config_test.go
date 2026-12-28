@@ -180,3 +180,19 @@ func TestNodeID(t *testing.T) {
 		t.Fatal("tokens")
 	}
 }
+
+func TestConsoleConfig(t *testing.T) {
+	cfg, err := load(t, minimal, map[string]string{"PIER_ADMIN_CONSOLE_APP": "operations"})
+	if err != nil || cfg.Admin.ConsoleApp != "operations" || cfg.Admin.ConsoleRole != "pier.viewer" {
+		t.Fatalf("console config = %+v, err = %v", cfg.Admin, err)
+	}
+	for _, doc := range []string{
+		`admin = { console_app = "multiple apps" }`,
+		`admin = { console_app = "operations", console_role = "two roles" }`,
+		`admin = { console_app = "operations", console_role = "" }`,
+	} {
+		if _, err := load(t, minimal+doc, nil); err == nil {
+			t.Errorf("accepted %s", doc)
+		}
+	}
+}

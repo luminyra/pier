@@ -117,6 +117,8 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `ward.webhook.app_secrets` | none | Secrets of each app's own webhooks, by app ID: `{ "<app>" = ["whsec_…"] }`. A secret of one app passes no event of another. |
 | `admin.address` | `127.0.0.1:9901` | Probes, metrics and status. |
 | `admin.allow_remote` | false | Serves `/status` to peers that are not on the loopback interface; probes and metrics are always served. |
+| `admin.console_app` | none | Ward operator app ID for Deck. Setting it enables `GET /v1/admin/status` on the admin listener. |
+| `admin.console_role` | `pier.viewer` | App role required on a human access token from the operator app. |
 | `discovery.enabled`, `.address`, `.consul`, `.name` | off, none, `http://127.0.0.1:8500`, `pier` | Registers `address`, the WebSocket listener as gateways and load balancers reach it, in Consul while pier is ready, with `protocol = http` in its metadata, and withdraws it before pier drains. See [disc](https://github.com/luminyra/disc). |
 | `identity.enabled`, `.cert_file`, `.key_file`, `.ca_file`, `.trust_domain`, `.client_certs`, `.callers` | off, , , , `luminyra.internal`, `require`, all | pier's identity among the platform's services ([seal/workload](https://github.com/luminyra/seal/tree/main/workload)), in place of `tls`: the client listeners serve mutual TLS as `spiffe://<trust_domain>/pier`, offering HTTP/1.1 for WebSocket upgrades, for a gateway such as quay in front of pier, and pier reads ward's keys with its certificate. `client_certs = "optional"` also lets clients without a certificate connect. |
 | `admin.disabled` | false | Turns the admin listener off. |
@@ -438,6 +440,10 @@ and put each app's secret in `ward.webhook.app_secrets` under its ID, or the sec
 Unsigned identity forwarding emits a warning on startup and each configuration reload. The admin status response reports the active `identity_signing` flag.
 
 **Readiness.** `GET /readyz` on the admin address is 200 while the node takes connections and NATS is connected; `/livez` stays 200 while draining. `GET /status`, from loopback unless `admin.allow_remote`, shows the node, its connections and services.
+
+**Deck.** Set `admin.console_app` to Deck’s Ward operator app and grant its readers the `pier.viewer` app role, or the role named by `admin.console_role`. The console uses Pier’s configured Ward issuer and keys. Its audience is checked separately from `auth.apps`. Keep the admin listener private and proxy only `GET /v1/admin/status` from Deck. Leave `admin.allow_remote` off to keep the original `/status` loopback-only. Changes to the admin configuration require a restart.
+
+The authenticated endpoint describes the node that answered. It returns the existing status fields (`node`, `version`, `identity_signing`, `connections`, `pending`, `admission` and `services`) plus `live`, `ready` and `nats_connected`. The service strings list each configured route’s ID, name and NATS subject. A running node continues to answer HTTP 200 when NATS disconnects, with `ready` and `nats_connected` false. The endpoint has no control operations. It is absent without `admin.console_app`. Invalid tokens receive 401, callers without the required access receive 403, and a verifier unable to obtain Ward’s keys returns 503.
 
 **Scaling.** One node holds hundreds of thousands of idle connections (moor measures about 10 KB each); requests cost one NATS round trip. Scale backends independently: each is a queue group.
 

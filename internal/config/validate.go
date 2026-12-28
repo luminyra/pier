@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/pier/internal/admission"
@@ -49,6 +50,15 @@ func (c *Config) Validate() error {
 	c.validateWard(p)
 	if !c.Admin.Disabled {
 		address(p, "admin.address", c.Admin.Address)
+	}
+	if c.Admin.ConsoleApp != "" {
+		separator := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+		if strings.ContainsFunc(c.Admin.ConsoleApp, separator) {
+			p.Addf("admin.console_app", "must be a Ward app ID without whitespace or control characters")
+		}
+		if c.Admin.ConsoleRole == "" || strings.ContainsFunc(c.Admin.ConsoleRole, separator) {
+			p.Addf("admin.console_role", "must be a Ward app role without whitespace or control characters")
+		}
 	}
 	return p.Err()
 }
