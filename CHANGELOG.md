@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-29
+
+Released as `v0.12.0`.
+
+- Expose read-only node status on an optional Ward-authorized console endpoint.
+
 ## [0.11.0] - 2026-12-27
 
 Released as `v0.11.0`.
