@@ -23,6 +23,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/pier/internal/admission"
 	"github.com/luminyra/pier/internal/config"
+	"github.com/luminyra/pier/internal/control"
 	"github.com/luminyra/pier/internal/gateway"
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
@@ -162,7 +163,11 @@ func register(c *ioc.Container, w wiring) {
 		}
 		return exchange, nil
 	})
-	c.Provide(newService)
+	if w.options.mode == "control" {
+		c.Provide(newControl)
+	} else {
+		c.Provide(newService)
+	}
 }
 
 // newVerifier verifies ward's access tokens, with ward's keys from jwks_url
@@ -253,10 +258,24 @@ func newService(c *ioc.Container) (*Service, error) {
 	apply := func(cfg *config.Config) error {
 		return applyAll(cfg, gw.Prepare, func(cfg *config.Config) (func(), error) { return webhooks.Prepare(cfg.Ward.Webhook) })
 	}
-	if err := apply(cfg.Config); err != nil {
+	live := w.live
+	current := live.Get
+	var managed *control.Gateway
+	if w.options.mode == "gateway" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		store, err := control.Open(ctx, c.Need[jetstream.JetStream](), cfg.Config, false)
+		if err != nil {
+			return nil, fmt.Errorf("control buckets: %w", err)
+		}
+		managed, err = control.Manage(ctx, store, front, cfg.Config, w.options.Version, apply, gw.IdentitySigning, logger)
+		if err != nil {
+			return nil, fmt.Errorf("initial policy: %w", err)
+		}
+		current, apply = managed.Config, managed.Reload
+	} else if err := apply(cfg.Config); err != nil {
 		return nil, srv.UsageError(err)
 	}
-	live := w.live
 	live.OnChange(func(_, next *config.Config) {
 		if err := apply(next); err != nil {
 			logger.Error("configuration not applied", slog.Any("error", err))
@@ -296,7 +315,7 @@ func newService(c *ioc.Container) (*Service, error) {
 
 	servers := map[string]func() net.Addr{"tcp": front.TCPAddr, "ws": front.WSAddr}
 	if !cfg.Admin.Disabled {
-		snapshot := status(front, node, w.options.Version, live, gw.IdentitySigning)
+		snapshot := status(front, node, w.options.Version, current, gw.IdentitySigning)
 		var console http.Handler
 		if cfg.Admin.ConsoleApp != "" {
 			auth := cfg.Auth
@@ -321,7 +340,13 @@ func newService(c *ioc.Container) (*Service, error) {
 	if id := c.Need[*workload.Identity](); id != nil {
 		service.Add(srv.Worker("identity", id.Run))
 	}
-	connections := srv.Serve("moor", front)
+	var endpoint srv.Endpoint = front
+	if managed != nil {
+		endpoint = managed
+		service.Check("drain", managed.Check)
+		service.Add(srv.Worker("control", func(ctx context.Context) error { return managed.Run(ctx, nc) }))
+	}
+	connections := srv.Serve("moor", endpoint)
 	if events := cfg.Ward.Events; !events.Disabled {
 		consumer, err := newEventConsumer(c.Need[jetstream.JetStream](), events, kicks.Events(), ins, logger)
 		if err != nil {

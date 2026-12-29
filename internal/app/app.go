@@ -37,6 +37,7 @@ import (
 
 // Options are the parts of Run that a test or a main function chooses.
 type Options struct {
+	mode string
 	// Version is reported in telemetry and /status.
 	Version string
 	// Log receives the log; nil means standard error.
@@ -60,6 +61,9 @@ func Program(lookup func(string) (string, bool)) (conf.Program, []conf.Trigger) 
 
 // Run serves until ctx ends. args are the command-line arguments.
 func Run(ctx context.Context, args []string, o Options) error {
+	if len(args) > 0 && (args[0] == "control" || args[0] == "gateway") {
+		o.mode, args = args[0], args[1:]
+	}
 	out := o.Log
 	if out == nil {
 		out = os.Stderr
@@ -145,11 +149,11 @@ type statusBody struct {
 	Services        []string        `json:"services"`
 }
 
-func status(node *admission.Front, nodeID, version string, live *conf.Live[config.Config], signing func() bool) func() statusBody {
+func status(node *admission.Front, nodeID, version string, current func() *config.Config, signing func() bool) func() statusBody {
 	return func() statusBody {
 		stats := node.Stats()
 		body := statusBody{IdentitySigning: signing(), Node: nodeID, Version: version, Connections: stats.Connections, Pending: stats.Pending, Admission: node.Admission(), Services: []string{}}
-		for _, s := range live.Get().Services {
+		for _, s := range current().Services {
 			body.Services = append(body.Services, fmt.Sprintf("%d %s %s", s.ID, s.Name, s.SubjectOf()))
 		}
 		return body

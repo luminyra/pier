@@ -183,11 +183,11 @@ const DefaultServiceTimeout = 5 * time.Second
 type Limits struct {
 	// Rate is how many requests per second a session may send on average.
 	// Zero turns the limit off.
-	Rate float64 `toml:"rate" env:"RATE" default:"20"`
+	Rate float64 `json:"rate" toml:"rate" env:"RATE" default:"20"`
 	// Burst is how many it may send at once after a quiet period.
-	Burst int `toml:"burst" env:"BURST" default:"40"`
+	Burst int `json:"burst" toml:"burst" env:"BURST" default:"40"`
 	// MaxSessions bounds the sessions whose buckets are remembered.
-	MaxSessions int `toml:"max_sessions" env:"MAX_SESSIONS" default:"1000000"`
+	MaxSessions int `json:"max_sessions" toml:"max_sessions" env:"MAX_SESSIONS" default:"1000000"`
 }
 
 // Ward is how pier hears of ward's events: from NATS JetStream, where ward
@@ -236,6 +236,8 @@ type Admin struct {
 	// a separate audience from the gateway's client connections.
 	ConsoleApp  string `toml:"console_app" env:"CONSOLE_APP"`
 	ConsoleRole string `toml:"console_role" env:"CONSOLE_ROLE" default:"pier.viewer"`
+	// OperatorRole grants write and device access only on pier control.
+	OperatorRole string `toml:"operator_role" env:"OPERATOR_ROLE" default:"pier.operator"`
 	// AllowRemote serves /status to peers that are not on the loopback
 	// interface. Probes and /metrics are always served.
 	AllowRemote bool `toml:"allow_remote" env:"ALLOW_REMOTE"`

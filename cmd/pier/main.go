@@ -2,6 +2,8 @@
 // platform.
 //
 //	pier -config pier.toml        serve
+//	pier control -config pier.toml  serve the control API
+//	pier gateway -config pier.toml  serve a managed gateway
 //	pier check -config pier.toml  validate the configuration and exit
 //	pier version                  print the version
 package main

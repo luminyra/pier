@@ -17,6 +17,7 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 ## Contents
 
 - [Status](#status) · [Quick start](#quick-start) · [Commands](#commands) · [Configuration](#configuration)
+- [Managed gateways](#managed-gateways)
 - [Connection limits](#connection-limits)
 - [Client protocol](#client-protocol) · [Backend guide](#backend-guide) · [Operating](#operating) · [Development](#development)
 
@@ -55,7 +56,9 @@ The backend answered the request (command `0x00010001`, service 1, method 1) wit
 
 | Command | Does |
 | --- | --- |
-| `pier -config pier.toml` | serves |
+| `pier -config pier.toml` | serves with a local policy from the file, Consul and environment |
+| `pier control -config control.toml` | runs the private control API without client listeners |
+| `pier gateway -config gateway.toml` | serves clients with the shared policy from JetStream |
 | `pier check -config pier.toml` | validates the configuration without serving or contacting anything; exit status 2 on error |
 | `pier version` | prints the version |
 
@@ -118,7 +121,8 @@ pier reloads when the file or the Consul key changes, and on `SIGHUP`. `services
 | `admin.address` | `127.0.0.1:9901` | Probes, metrics and status. |
 | `admin.allow_remote` | false | Serves `/status` to peers that are not on the loopback interface; probes and metrics are always served. |
 | `admin.console_app` | none | Ward operator app ID for Deck. Setting it enables `GET /v1/admin/status` on the admin listener. |
-| `admin.console_role` | `pier.viewer` | App role required on a human access token from the operator app. |
+| `admin.console_role` | `pier.viewer` | App role for read access on a human access token from the operator app. |
+| `admin.operator_role` | `pier.operator` | App role for control operations, device access and audit. Must differ from the viewer role on `pier control`. |
 | `discovery.enabled`, `.address`, `.consul`, `.name` | off, none, `http://127.0.0.1:8500`, `pier` | Registers `address`, the WebSocket listener as gateways and load balancers reach it, in Consul while pier is ready, with `protocol = http` in its metadata, and withdraws it before pier drains. See [disc](https://github.com/luminyra/disc). |
 | `identity.enabled`, `.cert_file`, `.key_file`, `.ca_file`, `.trust_domain`, `.client_certs`, `.callers` | off, , , , `luminyra.internal`, `require`, all | pier's identity among the platform's services ([seal/workload](https://github.com/luminyra/seal/tree/main/workload)), in place of `tls`: the client listeners serve mutual TLS as `spiffe://<trust_domain>/pier`, offering HTTP/1.1 for WebSocket upgrades, for a gateway such as quay in front of pier, and pier reads ward's keys with its certificate. `client_certs = "optional"` also lets clients without a certificate connect. |
 | `admin.disabled` | false | Turns the admin listener off. |
@@ -188,6 +192,51 @@ id = 3
 name = "calls"
 timeout = "2s"
 ```
+
+## Managed gateways
+
+Start `pier control -config control.toml` first. A minimal control configuration is:
+
+```toml
+node = "central"
+auth = { issuer = "https://ward.example.com", apps = ["operations"] }
+nats = { url = "tls://nats.example.com:4222", creds_file = "/run/secrets/control.creds" }
+services = [{ id = 1, name = "chat" }]
+admin = { address = "127.0.0.1:9901", console_app = "operations" }
+```
+
+Launch each client-facing instance with `pier gateway -config gateway.toml`. Use the usual gateway configuration including client audiences, local secrets and listeners. Use the same NATS account and `routes.bucket` as control, with separate credentials. Each gateway must have a **unique, stable** `node`. Two processes with the same name overwrite each other's heartbeat and receive the same targeted commands. Pier does not reserve names. A replacement with the same name inherits its drain setting.
+
+Control seeds the first release from its `services` and `limits` on an empty cluster. Later starts preserve the active release. Publish changes through the API and restart control for local setting changes. On managed gateways, file and Consul reloads still apply local secrets and leave the published policy in place. A cold start needs both the active release and the node's drain state from JetStream. Running gateways poll once per second, keep the last applied policy on synchronization failure and report their actual revision. Ensure `connections.handler_timeout` on every gateway can accommodate the published timeouts.
+
+**Deck and API.** Keep all admin listeners private. Point Deck to control and forward only the following endpoints under `/v1/admin/` with the human operator's Ward bearer token. Both viewer and operator can read the first two. Only operators can use the rest.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET status` | Cluster summary with `control: true` and `can_write`. |
+| `GET cluster` | `nodes` and the ten most recent `releases`, newest first. A node is offline after 15 seconds without a heartbeat. Entries expire after five minutes. |
+| `POST publish` | Supply the current `base` revision and complete `services` and `limits`. Returns the new `revision`. |
+| `POST rollback` | Supply `base` and an older `revision`. Publishes that policy as a new revision. |
+| `POST drain` | Supply `node` and `draining`. Draining stops admission and asks existing clients to reconnect at `drain.rate` per second (zero selects 100). Set `draining` to false to resume. |
+| `GET devices?node=west&offset=0` | Live `total` and up to 100 `devices` in connection order. Entries may change between requests. |
+| `POST kick` | Supply `node` and copy `user`, `device` and the opaque `connection` from the live list. A reconnect invalidates the previous handle, even for the same session. |
+| `GET audit` | Last 64 audit events including attempts and outcomes. An unknown outcome means the acknowledgement was lost: check cluster or connection state before retrying. |
+
+A publish request for service 1 (the high 16 bits of a command) looks like this:
+
+```json
+{
+  "base": 1,
+  "services": [{"id": 1, "name": "chat", "subject": "chat", "timeout_ms": 5000}],
+  "limits": {"rate": 20, "burst": 5, "max_sessions": 1000000}
+}
+```
+
+Use unique service IDs (1–65535) and names. An empty subject uses the name. A zero timeout selects 5000 ms. A zero session rate disables limiting, a zero burst selects one, and `max_sessions` must be positive. On HTTP 409 refresh the selected revision, node or connection. A successful write records intent. Verify each online gateway's `revision`, `error` and `applied_drain` against the desired release and `draining` before declaring rollout complete.
+
+**NATS isolation.** Require TLS and separate, restricted credentials in production. The control channel relies on broker authorization. Reserve `pier.control.>` and the four JetStream KV buckets `<routes.bucket>_releases`, `_drain`, `_nodes` and `_audit` for this cluster. Deny ordinary backends both publish and subscribe privileges on these subjects, their `$KV` data and corresponding JetStream management and read APIs. Preserve separate grants for existing business traffic and device routing.
+
+Control provisions the buckets, writes releases, drain state and audit, reads cluster snapshots and sends commands. A gateway needs bucket lookup, reads of releases and its drain state, and heartbeat writes only to its own node key. Grant command subscription only to `pier.control.<routes.bucket>.<key>`, where `key` is the unpadded base64url encoding of the node name. Use private reply inboxes and scoped response permissions (NATS `allow_responses`). Do not give gateways permission to issue commands, publish policies or read audit history.
 
 ## Connection limits
 
@@ -441,7 +490,7 @@ Unsigned identity forwarding emits a warning on startup and each configuration r
 
 **Readiness.** `GET /readyz` on the admin address is 200 while the node takes connections and NATS is connected; `/livez` stays 200 while draining. `GET /status`, from loopback unless `admin.allow_remote`, shows the node, its connections and services.
 
-**Deck.** Set `admin.console_app` to Deck’s Ward operator app and grant its readers the `pier.viewer` app role, or the role named by `admin.console_role`. The console uses Pier’s configured Ward issuer and keys. Its audience is checked separately from `auth.apps`. Keep the admin listener private and proxy only `GET /v1/admin/status` from Deck. Leave `admin.allow_remote` off to keep the original `/status` loopback-only. Changes to the admin configuration require a restart.
+**Deck on a standalone node.** Set `admin.console_app` to Deck’s Ward operator app and grant its readers the `pier.viewer` app role, or the role named by `admin.console_role`. The console uses Pier’s configured Ward issuer and keys. Its audience is checked separately from `auth.apps`. Keep the admin listener private and proxy only `GET /v1/admin/status` from Deck. Leave `admin.allow_remote` off to keep the original `/status` loopback-only. Changes to the admin configuration require a restart.
 
 The authenticated endpoint describes the node that answered. It returns the existing status fields (`node`, `version`, `identity_signing`, `connections`, `pending`, `admission` and `services`) plus `live`, `ready` and `nats_connected`. The service strings list each configured route’s ID, name and NATS subject. A running node continues to answer HTTP 200 when NATS disconnects, with `ready` and `nats_connected` false. The endpoint has no control operations. It is absent without `admin.console_app`. Invalid tokens receive 401, callers without the required access receive 403, and a verifier unable to obtain Ward’s keys returns 503.
 

@@ -194,6 +194,11 @@ type pier struct {
 
 func startPier(t testing.TB, config string) *pier {
 	t.Helper()
+	return startPierMode(t, config)
+}
+
+func startPierMode(t testing.TB, config string, mode ...string) *pier {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "pier.toml")
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -203,7 +208,7 @@ func startPier(t testing.TB, config string) *pier {
 	started := make(chan map[string]net.Addr, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- app.Run(ctx, []string{"-config", path}, app.Options{
+		done <- app.Run(ctx, append(mode, "-config", path), app.Options{
 			Version: "test", Log: p.log,
 			Lookup:  func(string) (string, bool) { return "", false },
 			Started: func(a map[string]net.Addr) { started <- a },
