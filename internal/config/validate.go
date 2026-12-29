@@ -229,6 +229,15 @@ func (c *Config) validateConnections(p *veto.Collector) {
 	}
 }
 
+// ValidatePolicy checks the reloadable part of a managed gateway against
+// the same constraints as a standalone gateway.
+func (c *Config) ValidatePolicy() error {
+	p := &veto.Collector{}
+	c.validateServices(p)
+	c.validateLimits(p)
+	return p.Err()
+}
+
 func (c *Config) validateServices(p *veto.Collector) {
 	ids, names := map[int]bool{}, map[string]bool{}
 	for i, s := range c.Services {

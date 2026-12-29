@@ -14,7 +14,7 @@ require (
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/ioc v0.4.1
 	github.com/luminyra/mint v0.2.1
-	github.com/luminyra/moor v0.4.2
+	github.com/luminyra/moor v0.5.0
 	github.com/luminyra/moor/nats v0.3.1
 	github.com/luminyra/obs/oteldove v0.4.0
 	github.com/luminyra/obs/otelmoor v0.1.2
@@ -24,6 +24,7 @@ require (
 	github.com/luminyra/seal v0.11.0
 	github.com/luminyra/sl v0.7.1
 	github.com/luminyra/srv v0.10.0
+	github.com/luminyra/trans v0.9.0
 	github.com/luminyra/trans/ws v0.5.1
 	github.com/luminyra/veto v0.4.1
 	github.com/luminyra/ward/event v0.6.0
@@ -53,7 +54,6 @@ require (
 	github.com/luminyra/fp v0.3.0 // indirect
 	github.com/luminyra/obs v0.1.3 // indirect
 	github.com/luminyra/rx v0.3.3 // indirect
-	github.com/luminyra/trans v0.8.1 // indirect
 	github.com/luminyra/trans/proto v0.3.4 // indirect
 	github.com/luminyra/trans/rest v0.7.1 // indirect
 	github.com/luminyra/trans/rpc v0.8.1 // indirect
