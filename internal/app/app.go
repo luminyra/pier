@@ -54,19 +54,8 @@ const readHeaderTimeout, idleTimeout = 10 * time.Second, 2 * time.Minute
 // PIER_CONSUL_KEY is set, then the file that -config or PIER_CONFIG names,
 // then PIER_ variables.
 func Program(lookup func(string) (string, bool)) (conf.Program, []conf.Trigger) {
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
 	program := conf.Program{Name: "pier", Decode: config.Decode, Keys: "toml", Env: true, Lookup: lookup}
-	key, ok := lookup("PIER_CONSUL_KEY")
-	if !ok || key == "" {
-		return program, nil
-	}
-	kv := consul.KVConfig{Key: key}
-	kv.Addr, _ = lookup("PIER_CONSUL_ADDR")
-	kv.Token, _ = lookup("PIER_CONSUL_TOKEN")
-	program.Sources = []conf.Source{consul.KV(kv, config.Decode)}
-	return program, []conf.Trigger{consul.Changes(kv)}
+	return consul.WithKVFromEnv(program)
 }
 
 // Run serves until ctx ends. args are the command-line arguments.
@@ -188,8 +177,8 @@ func adminHandler(service *srv.App, metrics http.Handler, allowRemote bool, snap
 
 func consoleStatus(verifier *ward.Verifier, cfg config.Admin, service *srv.App, snapshot func() statusBody, connected func() bool) http.Handler {
 	read := verifier.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := ward.FromContext(r.Context())
-		if !ok || id.AppID != cfg.ConsoleApp || id.UserID == "" || id.IsMachine() || !id.HasRole(cfg.ConsoleRole) {
+		id, ok := ward.UserFromContext(r.Context())
+		if !ok || id.AppID != cfg.ConsoleApp || !id.HasRole(cfg.ConsoleRole) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

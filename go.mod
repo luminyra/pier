@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/luminyra/codec v0.7.1
 	github.com/luminyra/conf v0.7.0
-	github.com/luminyra/conf/consul v0.6.0
+	github.com/luminyra/conf/consul v0.7.0
 	github.com/luminyra/disc v0.6.0
 	github.com/luminyra/disc/consul v0.6.0
 	github.com/luminyra/dove v0.6.0
@@ -27,7 +27,7 @@ require (
 	github.com/luminyra/trans/ws v0.5.1
 	github.com/luminyra/veto v0.4.1
 	github.com/luminyra/ward/event v0.6.0
-	github.com/luminyra/ward/sdk v0.12.0
+	github.com/luminyra/ward/sdk v0.13.0
 	github.com/nats-io/nats-server/v2 v2.15.4
 	github.com/nats-io/nats.go v1.56.0
 	go.opentelemetry.io/otel v1.48.0
