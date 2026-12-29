@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.1, sdk 0.2.3] - 2026-12-29
+
+Released as `v0.12.1`, `sdk/v0.2.3`.
+
+### Dependencies
+
+- [`pier`](https://github.com/luminyra/pier/compare/v0.12.0...v0.12.1) updates its Go module dependencies, including `obs/oteldove v0.4.0`, `resil v0.8.1`, `seal v0.11.0`, `veto v0.4.1`.
+- [`sdk`](https://github.com/luminyra/pier/compare/sdk/v0.2.2...sdk/v0.2.3) updates its Go module dependencies, including `dove/nats v0.10.0`, `moor v0.4.2`, `moor/nats v0.3.1`.
+
 ## [0.12.0] - 2026-12-29
 
 Released as `v0.12.0`.
