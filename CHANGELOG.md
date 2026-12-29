@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-30
+
+Released as `v0.12.2`.
+
+### Changed
+
+- Use common Consul environment handling and verified Ward user identities.
+
 ## [0.12.1, sdk 0.2.3] - 2026-12-29
 
 Released as `v0.12.1`, `sdk/v0.2.3`.
