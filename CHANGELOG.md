@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
+Released as `v0.14.0`.
+
+### Dependencies
+
+- Require `dove v0.7.0`, `pier/api v0.1.2`, `ward/sdk v0.15.0`.
+
 ### Added
 
 - `pier control` keeps its audit log in the stream `<routes.bucket>_audit_log` for `admin.audit_retention`, 90 days by default and at most 64 MiB, instead of the last 64 events. `GET audit` takes `before` and `limit`, and still has the events from before. Its NATS user has to be allowed to make and read that stream; until then it keeps 64 events as before.
