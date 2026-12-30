@@ -2,3 +2,7 @@
 *.test
 bench.txt
 bin/
+
+# Swift Package Manager
+.build/
+.swiftpm/

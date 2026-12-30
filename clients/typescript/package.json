@@ -1,0 +1,25 @@
+{
+  "name": "@luminyra/pier",
+  "version": "0.1.0",
+  "description": "Browser client for Luminyra Pier",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && tsc -p test/tsconfig.json && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.0"
+  },
+  "types": "./dist/index.d.ts"
+}

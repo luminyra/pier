@@ -14,6 +14,10 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/pier/cover-v4.webp" alt="A mooring line stays looped around a red bollard as the water moves." width="640"></p>
 
+**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android)
+
+Use these clients for WebSocket authentication, requests and push. Use a Ward user token for the connection. Backends send pushes through the [Go SDK](sdk).
+
 ## Contents
 
 - [Status](#status) · [Quick start](#quick-start) · [Commands](#commands) · [Configuration](#configuration)
