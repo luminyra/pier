@@ -4,6 +4,10 @@ All notable changes to `github.com/luminyra/pier/sdk` are documented in this fil
 
 ## [Unreleased]
 
+### Added
+
+- `admin.Client.AuditPage` reads further pages of the audit log, and releases and nodes have a `History`.
+
 ## [0.2.2] - 2026-12-22
 
 Released as `sdk/v0.2.2`.

@@ -47,7 +47,10 @@ func TestControlPlane(t *testing.T) {
 		case "GET /v1/admin/cluster":
 			io.WriteString(w, `{"nodes":[{"node":"a+b","draining":true,"applied_drain":false}],"releases":[{"revision":7,"services":[{"id":7,"name":"chat","subject":"messages","timeout_ms":1000}],"limits":{"rate":10.5,"burst":21,"max_sessions":100}}]}`)
 		case "GET /v1/admin/audit":
-			io.WriteString(w, `{"events":[{"at":"2026-12-01T10:00:00Z","action":"kick","actor":"ada","result":"unknown"}]}`)
+			if q := r.URL.RawQuery; q != "" && q != "limit=100" && q != "before=7&limit=20" {
+				t.Errorf("query: %v", q)
+			}
+			io.WriteString(w, `{"events":[{"at":"2026-12-01T10:00:00Z","action":"kick","actor":"ada","result":"unknown"}],"next":7}`)
 		case "GET /v1/admin/devices":
 			if q := r.URL.Query(); q.Get("node") != "a+b" || q.Get("offset") != "10" {
 				t.Errorf("query: %v", q)
@@ -93,6 +96,16 @@ func TestControlPlane(t *testing.T) {
 	events, err := c.Audit(ctx, operator)
 	if err != nil || len(events) != 1 || events[0].At.IsZero() || events[0].Result != "unknown" {
 		t.Fatalf("audit: %+v, %v", events, err)
+	}
+	history, err := c.AuditPage(ctx, operator, 0, 0)
+	if err != nil || len(history.Events) != 1 || history.Next != 7 {
+		t.Fatalf("audit page: %+v, %v", history, err)
+	}
+	if _, err := c.AuditPage(ctx, operator, history.Next, 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AuditPage(ctx, operator, 0, 501); !errors.Is(err, admin.ErrInvalid) {
+		t.Fatalf("a page too large: %v", err)
 	}
 	page, err := c.Devices(ctx, operator, node, 10)
 	if err != nil || page.Total != 11 || len(page.Devices) != 1 {

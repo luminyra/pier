@@ -48,6 +48,8 @@ type Node struct {
 	Error           string    `json:"error"`
 	Admission       Admission `json:"admission"`
 	IdentitySigning bool      `json:"identity_signing"`
+	// History is that of the release at Revision, zero from an older gateway.
+	History time.Time `json:"history,omitzero"`
 }
 
 // Release is a policy snapshot with its optimistic concurrency revision.
@@ -56,6 +58,9 @@ type Release struct {
 	Revision uint64    `json:"revision"`
 	At       time.Time `json:"at"`
 	Actor    string    `json:"actor"`
+	// History is when the bucket was made whose revisions Revision counts. A
+	// bucket that was made anew counts from 1 again, in a later history.
+	History time.Time `json:"history,omitzero"`
 }
 
 // Policy is a full replacement of routing and per-session limits.
@@ -89,6 +94,13 @@ type Event struct {
 	Device   string    `json:"device"`
 	Revision uint64    `json:"revision"`
 	Result   string    `json:"result"`
+}
+
+// AuditPage is part of the audit log, newest first. Pass Next as before for the
+// page after it, unless it is zero.
+type AuditPage struct {
+	Events []Event `json:"events"`
+	Next   uint64  `json:"next"`
 }
 
 // Page contains one node's connected devices at the requested offset.

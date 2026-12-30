@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -20,13 +21,15 @@ const (
 )
 
 type Store struct {
-	releases, drain, nodes, audit jetstream.KeyValue
+	releases, drain, nodes jetstream.KeyValue
+	audit                  *auditLog
 }
 
 // Open provisions buckets on the control process only. Gateways can use
 // credentials without stream creation, publication or audit privileges.
-func Open(ctx context.Context, js jetstream.JetStream, cfg *config.Config, provision bool) (*Store, error) {
+func Open(ctx context.Context, js jetstream.JetStream, cfg *config.Config, provision bool, logger *slog.Logger) (*Store, error) {
 	s := &Store{}
+	var audit jetstream.KeyValue
 	for _, b := range []struct {
 		target  *jetstream.KeyValue
 		name    string
@@ -36,13 +39,13 @@ func Open(ctx context.Context, js jetstream.JetStream, cfg *config.Config, provi
 		{&s.releases, "releases", 10, 0},
 		{&s.drain, "drain", 1, 0},
 		{&s.nodes, "nodes", 1, 5 * time.Minute},
-		{&s.audit, "audit", 64, 0},
+		{&audit, "audit", 64, 0},
 	} {
 		name := cfg.Routes.Bucket + "_" + b.name
 		var err error
 		if provision {
 			*b.target, err = js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: name, History: b.history, TTL: b.ttl, Replicas: cfg.Routes.Replicas})
-		} else if b.target != &s.audit {
+		} else if b.target != &audit {
 			*b.target, err = js.KeyValue(ctx, name)
 		}
 		if err != nil {
@@ -50,6 +53,7 @@ func Open(ctx context.Context, js jetstream.JetStream, cfg *config.Config, provi
 		}
 	}
 	if provision {
+		s.audit = openAudit(ctx, js, cfg, audit, logger)
 		if _, err := s.releases.Get(ctx, key); errors.Is(err, jetstream.ErrKeyNotFound) {
 			initialPolicy, err := initial(cfg)
 			if err != nil {
@@ -80,15 +84,6 @@ func (s *Store) Publish(ctx context.Context, cfg *config.Config, actor string, b
 	return rev, err
 }
 
-func release(e jetstream.KeyValueEntry) (Release, error) {
-	var r Release
-	if err := json.Unmarshal(e.Value(), &r); err != nil {
-		return r, err
-	}
-	r.Revision, r.At = e.Revision(), e.Created()
-	return r, nil
-}
-
 func (s *Store) Rollback(ctx context.Context, cfg *config.Config, actor string, base, revision uint64) (uint64, error) {
 	if revision == 0 || revision >= base {
 		return 0, ErrInvalid
@@ -100,7 +95,7 @@ func (s *Store) Rollback(ctx context.Context, cfg *config.Config, actor string, 
 	if err != nil {
 		return 0, err
 	}
-	r, err := release(e)
+	r, err := decodeRelease(e)
 	if err != nil {
 		return 0, err
 	}
@@ -124,6 +119,8 @@ type Node struct {
 	Error           string          `json:"error"`
 	Admission       admission.Stats `json:"admission"`
 	IdentitySigning bool            `json:"identity_signing"`
+	// History is that of the release at Revision.
+	History time.Time `json:"history,omitzero"`
 }
 
 type Cluster struct {
@@ -156,23 +153,22 @@ func (s *Store) desired(ctx context.Context, k string) (bool, error) {
 	return value, err
 }
 
-func (s *Store) heartbeat(ctx context.Context, n Node) error {
-	data, _ := json.Marshal(n)
-	_, err := s.nodes.Put(ctx, nodeKey(n.Node), data)
-	return err
-}
-
 func (s *Store) Cluster(ctx context.Context) (Cluster, error) {
 	c := Cluster{Nodes: []Node{}}
+	made, _, err := s.history(ctx)
+	if err != nil {
+		return c, err
+	}
 	entries, err := s.releases.History(ctx, key)
 	if err != nil {
 		return c, err
 	}
 	for _, e := range slices.Backward(entries) {
-		r, err := release(e)
+		r, err := decodeRelease(e)
 		if err != nil {
 			return c, err
 		}
+		r.History = made
 		c.Releases = append(c.Releases, r)
 	}
 	if len(c.Releases) == 0 {
@@ -193,15 +189,16 @@ func (s *Store) Cluster(ctx context.Context) (Cluster, error) {
 		return c, err
 	}
 	err = snapshot(ctx, s.nodes, func(e jetstream.KeyValueEntry) error {
-		var n Node
-		if err := json.Unmarshal(e.Value(), &n); err != nil {
+		var h heartbeat
+		if err := json.Unmarshal(e.Value(), &h); err != nil {
 			return err
 		}
+		n := h.Node
 		if e.Key() != nodeKey(n.Node) {
 			return ErrInvalid
 		}
 		n.SeenAt = e.Created()
-		n.Online = time.Since(n.SeenAt) < 15*time.Second
+		n.Online = !h.Released && time.Since(n.SeenAt) < leaseTTL
 		n.Ready = n.Ready && n.Online
 		n.Draining = drains[e.Key()]
 		c.Nodes = append(c.Nodes, n)
@@ -235,39 +232,10 @@ func snapshot(ctx context.Context, kv jetstream.KeyValue, visit func(jetstream.K
 	}
 }
 
-type Event struct {
-	At       time.Time `json:"at"`
-	Actor    string    `json:"actor"`
-	Action   string    `json:"action"`
-	Node     string    `json:"node"`
-	User     string    `json:"user"`
-	Device   string    `json:"device"`
-	Revision uint64    `json:"revision"`
-	Result   string    `json:"result"`
-}
+func (s *Store) Record(ctx context.Context, e Event) error { return s.audit.record(ctx, e) }
 
-func (s *Store) Record(ctx context.Context, e Event) error {
-	data, _ := json.Marshal(e)
-	_, err := s.audit.Put(ctx, key, data)
-	return err
-}
-
-func (s *Store) Audit(ctx context.Context) ([]Event, error) {
-	out := []Event{}
-	entries, err := s.audit.History(ctx, key)
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range slices.Backward(entries) {
-		var ev Event
-		if err = json.Unmarshal(e.Value(), &ev); err != nil {
-			return nil, err
-		}
-		ev.At = e.Created()
-		out = append(out, ev)
-	}
-	return out, nil
+// Audit returns up to limit records from before the one at sequence before;
+// 0 starts with the newest.
+func (s *Store) Audit(ctx context.Context, before uint64, limit int) (AuditPage, error) {
+	return s.audit.page(ctx, before, limit)
 }

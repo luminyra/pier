@@ -51,6 +51,9 @@ func (c *Config) Validate() error {
 	if !c.Admin.Disabled {
 		address(p, "admin.address", c.Admin.Address)
 	}
+	if c.Admin.AuditRetention < time.Hour {
+		p.Addf("admin.audit_retention", "must be at least 1h")
+	}
 	if c.Admin.ConsoleApp != "" {
 		separator := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 		if strings.ContainsFunc(c.Admin.ConsoleApp, separator) {

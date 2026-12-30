@@ -55,7 +55,7 @@ func newControl(c *ioc.Container) (*Service, error) {
 	nc := c.Need[natsConn]().Conn
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	s, err := control.Open(ctx, c.Need[jetstream.JetStream](), cfg.Config, true)
+	s, err := control.Open(ctx, c.Need[jetstream.JetStream](), cfg.Config, true, life.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("control buckets: %w", err)
 	}
@@ -112,9 +112,19 @@ func (c *controller) serve(w http.ResponseWriter, r *http.Request) {
 			result = c.status(ctx, cluster, write)
 		}
 	case "GET audit":
-		var events []control.Event
-		events, err = c.store.Audit(ctx)
-		result = map[string]any{"events": events}
+		q := r.URL.Query()
+		before, limit := uint64(0), 100
+		if q.Has("before") {
+			before, err = strconv.ParseUint(q.Get("before"), 10, 64)
+		}
+		if q.Has("limit") && err == nil {
+			limit, err = strconv.Atoi(q.Get("limit"))
+		}
+		if err != nil || limit < 1 || limit > 500 {
+			err = control.ErrInvalid
+			break
+		}
+		result, err = c.store.Audit(ctx, before, limit)
 	case "GET devices":
 		q := r.URL.Query()
 		node := q.Get("node")

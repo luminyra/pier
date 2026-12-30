@@ -238,6 +238,8 @@ type Admin struct {
 	ConsoleRole string `toml:"console_role" env:"CONSOLE_ROLE" default:"pier.viewer"`
 	// OperatorRole grants write and device access only on pier control.
 	OperatorRole string `toml:"operator_role" env:"OPERATOR_ROLE" default:"pier.operator"`
+	// AuditRetention is how long pier control keeps its audit log.
+	AuditRetention time.Duration `toml:"audit_retention" env:"AUDIT_RETENTION" default:"2160h"`
 	// AllowRemote serves /status to peers that are not on the loopback
 	// interface. Probes and /metrics are always served.
 	AllowRemote bool `toml:"allow_remote" env:"ALLOW_REMOTE"`

@@ -4,6 +4,7 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,7 +83,8 @@ func (c *Client) Cluster(ctx context.Context, token string) (Cluster, error) {
 	return s, err
 }
 
-// Audit returns operator events, newest first. Requires the operator role.
+// Audit returns the latest operator events, newest first. Requires the operator
+// role. AuditPage reads those before them.
 func (c *Client) Audit(ctx context.Context, token string) ([]Event, error) {
 	result, err := call[struct {
 		Events []Event `json:"events"`
@@ -91,6 +93,25 @@ func (c *Client) Audit(ctx context.Context, token string) ([]Event, error) {
 		return nil, ErrResponse
 	}
 	return result.Events, err
+}
+
+// AuditPage returns up to limit operator events, newest first, at most 500 and
+// 100 when it is zero, from before the position that a page's Next gave, or from
+// the newest when that is zero. The last page has up to 64 more, from before
+// Pier kept them in a stream. Requires the operator role.
+func (c *Client) AuditPage(ctx context.Context, token string, before uint64, limit int) (AuditPage, error) {
+	if limit < 0 || limit > 500 {
+		return AuditPage{}, ErrInvalid
+	}
+	query := url.Values{"limit": {strconv.Itoa(cmp.Or(limit, 100))}}
+	if before != 0 {
+		query.Set("before", strconv.FormatUint(before, 10))
+	}
+	page, err := call[AuditPage](ctx, c, token, "audit?"+query.Encode(), nil)
+	if err == nil && page.Events == nil {
+		return AuditPage{}, ErrResponse
+	}
+	return page, err
 }
 
 // Devices reads a page from one node, starting at zero. Requires the operator role.

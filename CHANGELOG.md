@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `pier control` keeps its audit log in the stream `<routes.bucket>_audit_log` for `admin.audit_retention`, 90 days by default and at most 64 MiB, instead of the last 64 events. `GET audit` takes `before` and `limit`, and still has the events from before. Its NATS user has to be allowed to make and read that stream; until then it keeps 64 events as before.
+- Releases and nodes have a `history`, the time their releases bucket was made.
+
+### Changed
+
+- `pier gateway` holds its `node` name: a second process of the name does not start. A gateway that did not stop in good order, or runs an earlier version, holds the name for another 15 seconds. Its NATS user has to be allowed to read its own key in the `_nodes` bucket; until then the gateway logs an error and starts without the guard.
+
+### Fixed
+
+- Gateways take the release of a releases bucket that was made anew, which they ignored until a restart, and report an error when NATS keeps answering with older releases.
+- The log of a reload counts the services in effect, and warns of `services` and `limits` that the published release decides otherwise.
+
 ## [0.13.0] - 2026-12-30
 
 Released as `v0.13.0`.

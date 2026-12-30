@@ -28,13 +28,6 @@ type Policy struct {
 	Limits   config.Limits `json:"limits"`
 }
 
-type Release struct {
-	Policy
-	Revision uint64    `json:"revision"`
-	At       time.Time `json:"at"`
-	Actor    string    `json:"actor"`
-}
-
 func initial(cfg *config.Config) (Policy, error) {
 	p := Policy{Services: make([]Service, 0, len(cfg.Services)), Limits: cfg.Limits}
 	for _, s := range cfg.Services {

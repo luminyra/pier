@@ -264,7 +264,7 @@ func newService(c *ioc.Container) (*Service, error) {
 	if w.options.mode == "gateway" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		store, err := control.Open(ctx, c.Need[jetstream.JetStream](), cfg.Config, false)
+		store, err := control.Open(ctx, c.Need[jetstream.JetStream](), cfg.Config, false, logger)
 		if err != nil {
 			return nil, fmt.Errorf("control buckets: %w", err)
 		}
@@ -276,12 +276,22 @@ func newService(c *ioc.Container) (*Service, error) {
 	} else if err := apply(cfg.Config); err != nil {
 		return nil, srv.UsageError(err)
 	}
+	overridden := func(local *config.Config) {
+		if managed == nil {
+			return
+		}
+		if names := managed.Overridden(local); len(names) > 0 {
+			logger.Warn("the published release decides these settings, not this gateway's own configuration", slog.Any("settings", names))
+		}
+	}
+	overridden(cfg.Config)
 	live.OnChange(func(_, next *config.Config) {
 		if err := apply(next); err != nil {
 			logger.Error("configuration not applied", slog.Any("error", err))
 			return
 		}
-		logger.Info("configuration reloaded", slog.Int("services", len(next.Services)))
+		logger.Info("configuration reloaded", slog.Int("services", len(current().Services)))
+		overridden(next)
 	})
 	live.OnError(func(err error) {
 		if errors.Is(err, conf.ErrRestart) {
@@ -344,6 +354,9 @@ func newService(c *ioc.Container) (*Service, error) {
 	if managed != nil {
 		endpoint = managed
 		service.Check("drain", managed.Check)
+		// Before anything that goes by the node's name: its heartbeats and
+		// commands, its connections, and the consumer of what ward ended.
+		service.Add(srv.Hook("node", func(ctx context.Context) error { return managed.Claim(ctx, nc) }, func(ctx context.Context) error { managed.Release(ctx); return nil }))
 		service.Add(srv.Worker("control", func(ctx context.Context) error { return managed.Run(ctx, nc) }))
 	}
 	connections := srv.Serve("moor", endpoint)
