@@ -1,0 +1,17 @@
+{
+  "frames": [
+    { "name": "request", "kind": 5, "flags": 0, "command": 65538, "id": 3, "payload": "abcd", "bytes": "01050000000100020000000300000002abcd" },
+    { "name": "error", "kind": 6, "flags": 1, "command": 1, "id": 42, "payload": "7b22636f6465223a224e4f545f464f554e44227d", "bytes": "01060001000000010000002a000000147b22636f6465223a224e4f545f464f554e44227d" }
+  ],
+  "closes": [
+    { "reason": 2, "payload": "0002", "parsedText": "", "reconnect": true },
+    { "reason": 3, "payload": "0003", "parsedText": "", "reconnect": false },
+    { "reason": 6, "payload": "0006", "parsedText": "", "reconnect": true },
+    { "reason": 7, "payload": "0007", "parsedText": "", "reconnect": true },
+    { "reason": 8, "payload": "0008", "parsedText": "", "reconnect": true },
+    { "reason": 499, "payload": "01f3", "parsedText": "", "reconnect": true },
+    { "reason": 500, "payload": "01f4627965", "parsedText": "bye", "reconnect": false }
+  ],
+  "welcome": { "idleMs": 90000, "timeMs": 4294967296, "session": "abc", "payload": "00015f9000000001000000000003616263" },
+  "expiry": { "ms": 4294967297, "payload": "0000000100000001" }
+}
