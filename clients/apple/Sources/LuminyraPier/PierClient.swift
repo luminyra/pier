@@ -13,7 +13,7 @@ public actor PierClient {
     private var heartbeat: Task<Void, Never>?
     private var closed: PierClosed?
     private var closing: PierClosed?
-    private var lastSent = ContinuousClock.now
+    private var liveness: Heartbeat
     private var sequence: UInt32 = 1
 
     private struct Pending {
@@ -31,6 +31,7 @@ public actor PierClient {
         self.timeout = timeout
         self.onPush = onPush
         self.onClose = onClose
+        liveness = Heartbeat(idle: .milliseconds(welcome.idleMs), timeout: timeout, now: .now)
     }
 
     deinit {
@@ -42,7 +43,7 @@ public actor PierClient {
     private static func credentials(_ source: AccessToken) async throws -> Data {
         guard let token = try await source(), !token.isEmpty,
               !token.contains(where: \.isWhitespace), token.rangeOfCharacter(from: .controlCharacters) == nil,
-              token.range(of: #"^(?:[a-z0-9]+_)?(?:sk_|rk_|mk_|mo_|enroll_|-----BEGIN)"#, options: [.regularExpression, .caseInsensitive]) == nil
+              token.range(of: #"^(?:(?:[a-z0-9][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)"#, options: [.regularExpression, .caseInsensitive]) == nil
         else { throw PierError(code: "UNAUTHENTICATED", message: "User token required") }
         return Data(token.utf8)
     }
@@ -106,29 +107,37 @@ public actor PierClient {
             }
         }
         if welcome.idleMs > 0 {
-            let quiet = Duration.milliseconds(max(1, welcome.idleMs / 3))
             heartbeat = Task { [weak self] in
-                do {
-                    while !Task.isCancelled {
-                        try await Task.sleep(for: quiet)
-                        guard let self else { return }
-                        try await self.pingIfIdle(quiet)
-                    }
-                } catch {
-                    if !Task.isCancelled { await self?.finish(PierClosed(reason: -1, message: "Heartbeat failed")) }
+                while let delay = await self?.beat() {
+                    do { try await Task.sleep(for: delay) } catch { return }
                 }
             }
         }
     }
 
-    private func pingIfIdle(_ quiet: Duration) async throws {
-        if lastSent.duration(to: .now) >= quiet {
-            try await send(.init(kind: .ping, id: nextID()))
+    /// Returns the time until the next check, or nil once closed.
+    private func beat() -> Duration? {
+        guard closed == nil, closing == nil else { return nil }
+        switch liveness.check(at: .now) {
+        case .wait(let delay): return delay
+        case .lost:
+            finish(PierClosed(reason: -1, message: "Connection lost"))
+            return nil
+        case .ping:
+            let ping = PierFrame(kind: .ping, id: nextID())
+            liveness.sent(at: .now)
+            // Never wait for the write: on a dead connection it may not return.
+            Task { [weak self, socket] in
+                do { try await socket.send(ping.encoded()) }
+                catch { await self?.finish(PierClosed(reason: -1, message: "Connection lost")) }
+            }
+            return liveness.quiet
         }
     }
 
     private func receive(_ frame: PierFrame) async throws {
         guard closed == nil else { return }
+        liveness.received(at: .now)
         switch frame.kind {
         case .close: finish(PierClosed(decoding: frame.payload))
         case .response:
@@ -179,7 +188,7 @@ public actor PierClient {
 
     private func send(_ frame: PierFrame) async throws {
         if let error = closed ?? closing { throw error }
-        lastSent = .now
+        liveness.sent(at: .now)
         try await socket.send(frame.encoded())
     }
 

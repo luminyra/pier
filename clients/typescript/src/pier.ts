@@ -1,3 +1,5 @@
+import { Heartbeat } from './heartbeat.js'
+
 export const PierKind = {
   auth: 1, authOK: 2, ping: 3, pong: 4, request: 5, response: 6, push: 7, close: 8, refresh: 9,
 } as const
@@ -101,7 +103,7 @@ export interface PierOptions {
 
 async function credentials(source: PierOptions['accessToken']): Promise<Uint8Array> {
   const token = typeof source === 'function' ? await source() : source
-  if (token && (typeof token !== 'string' || /\s|^(?:(?:[a-z][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)/i.test(token))) {
+  if (token && (typeof token !== 'string' || /\s|^(?:(?:[a-z0-9][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)/i.test(token))) {
     throw new TypeError('Expected a user access token')
   }
   if (!token) throw new PierError('UNAUTHENTICATED', 'User token required')
@@ -114,8 +116,8 @@ export class PierClient {
   readonly #socket: WebSocket
   readonly #timeout: number
   readonly #pending = new Map<number, (reply: PierFrame | Error) => void>()
-  #heartbeat?: ReturnType<typeof setInterval>
-  #lastSent = 0
+  #heartbeat?: Heartbeat
+  #timer?: ReturnType<typeof setTimeout>
   #sequence = 0
   #closed = false
   #welcome?: PierWelcome
@@ -141,6 +143,7 @@ export class PierClient {
         this.#finish(new PierClosed(9, 'Invalid Pier frame'))
         return
       }
+      this.#heartbeat?.received(Date.now())
       if (frame.kind === PierKind.close) {
         this.#finish(decodeClose(frame.payload))
       } else if (!this.#welcome) {
@@ -171,10 +174,8 @@ export class PierClient {
       client.#welcome = decodeWelcome(reply)
       const { idleMs } = client.#welcome
       if (idleMs > 0) {
-        const quiet = idleMs / 3
-        client.#heartbeat = setInterval(() => {
-          if (performance.now() - client.#lastSent >= quiet) client.#sendControl(PierKind.ping, client.#id())
-        }, Math.max(1, quiet / 4))
+        client.#heartbeat = new Heartbeat(idleMs, client.#timeout, Date.now())
+        client.#beat(client.#heartbeat)
       }
       return client
     } catch (error) {
@@ -216,6 +217,14 @@ export class PierClient {
     }
   }
 
+  #beat(heartbeat: Heartbeat): void {
+    const action = heartbeat.check(Date.now())
+    if (action === 'lost') return this.#finish(new PierClosed(-1, 'Connection lost'))
+    if (action === 'ping') this.#sendControl(PierKind.ping, this.#id())
+    if (this.#closed) return
+    this.#timer = setTimeout(() => this.#beat(heartbeat), action === 'ping' ? heartbeat.quiet : action)
+  }
+
   #id(): number {
     do {
       this.#sequence = this.#sequence === 0xffffffff ? 1 : this.#sequence + 1
@@ -226,7 +235,7 @@ export class PierClient {
   #send(kind: number, id: number, command = 0, payload: Uint8Array = new Uint8Array()): void {
     if (this.#closed) throw new PierClosed(0, 'Closed')
     this.#socket.send(encodeFrame({ kind, flags: 0, command, id, payload }))
-    this.#lastSent = performance.now()
+    this.#heartbeat?.sent(Date.now())
   }
 
   #sendControl(kind: number, id: number, payload?: Uint8Array): void {
@@ -260,7 +269,7 @@ export class PierClient {
   #finish(error: PierClosed): void {
     if (this.#closed) return
     this.#closed = true
-    clearInterval(this.#heartbeat)
+    clearTimeout(this.#timer)
     for (const finish of this.#pending.values()) finish(error)
     this.#socket.onopen = this.#socket.onmessage = this.#socket.onerror = this.#socket.onclose = null
     this.#socket.close()

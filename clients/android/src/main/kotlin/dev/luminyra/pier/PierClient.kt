@@ -10,12 +10,13 @@ import okhttp3.*
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
+/** Prefixes of credentials that never belong in an app, such as ward_sk_ or enroll_. */
+private val serviceKey = Regex("^(?:(?:[a-z0-9][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)", RegexOption.IGNORE_CASE)
+
 private suspend fun credentials(source: suspend () -> String?): ByteArray {
     val token = source()?.takeIf { it.isNotEmpty() }
         ?: throw PierError("UNAUTHENTICATED", "User token required")
-    require(token.none { it.isWhitespace() } &&
-        !Regex("^[a-zA-Z0-9]+_(sk|rk|mk|mo)_").containsMatchIn(token) &&
-        listOf("sk_", "rk_", "mk_", "mo_", "enroll_", "-----BEGIN").none(token::startsWith)) {
+    require(token.none { it.isWhitespace() } && !serviceKey.containsMatchIn(token)) {
         "Expected a user access token"
     }
     return token.encodeToByteArray()
@@ -33,7 +34,7 @@ class PierClient private constructor(
     private val sequence = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
     private val closed = AtomicReference<PierClosed?>(null)
-    @Volatile private var lastSent = System.nanoTime()
+    @Volatile private var heartbeat: Heartbeat? = null
     @Volatile private var socket: WebSocket? = null
     lateinit var welcome: PierWelcome
         private set
@@ -111,6 +112,7 @@ class PierClient private constructor(
 
     private fun receive(frame: PierFrame) {
         if (closed.get() != null) return
+        heartbeat?.received(System.currentTimeMillis())
         when {
             frame.kind == PierKind.CLOSE -> finish(PierClosed.decode(frame.payload))
             !ready.isCompleted -> {
@@ -135,15 +137,20 @@ class PierClient private constructor(
 
     private fun startHeartbeat() {
         if (welcome.idleMs == 0L) return
-        val quiet = maxOf(1L, welcome.idleMs / 3)
+        val heartbeat = Heartbeat(welcome.idleMs, timeoutMs, System.currentTimeMillis())
+        this.heartbeat = heartbeat
         scope.launch {
             while (isActive) {
-                delay(maxOf(1L, quiet / 4))
-                if ((System.nanoTime() - lastSent) / 1_000_000 >= quiet) {
-                    try {
-                        send(PierFrame(PierKind.PING, id = nextId()))
-                    } catch (_: PierClosed) {
-                        return@launch
+                when (val action = heartbeat.check(System.currentTimeMillis())) {
+                    is Heartbeat.Action.Wait -> delay(action.ms)
+                    Heartbeat.Action.Lost -> return@launch lost()
+                    Heartbeat.Action.Ping -> {
+                        try {
+                            send(PierFrame(PierKind.PING, id = nextId()))
+                        } catch (_: PierClosed) {
+                            return@launch
+                        }
+                        delay(heartbeat.quiet)
                     }
                 }
             }
@@ -163,7 +170,7 @@ class PierClient private constructor(
             lost()
             throw checkNotNull(closed.get())
         }
-        lastSent = System.nanoTime()
+        heartbeat?.sent(System.currentTimeMillis())
     }
 
     private suspend fun <T : Any> await(reply: Deferred<T>): T =

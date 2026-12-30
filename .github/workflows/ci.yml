@@ -16,3 +16,7 @@ jobs:
   check:
     # make check, plus go fix and govulncheck in every module.
     uses: luminyra/.github/.github/workflows/go.yml@main
+
+  clients:
+    # The generated code is current, and the tests of the TypeScript, Kotlin and Swift clients.
+    uses: luminyra/.github/.github/workflows/clients.yml@main

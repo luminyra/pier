@@ -14,6 +14,8 @@ class ClientTest {
         lateinit var target: Request
         var shut = false
         var expiry = 321L
+        var idleMs = 0
+        var answersPing = true
 
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
             this.listener = listener
@@ -32,8 +34,9 @@ class ClientTest {
             frames += frame
             if (frame.kind == PierKind.AUTH) {
                 receive(PierFrame(PierKind.AUTH_OK, id = 1, payload = ByteBuffer.allocate(15)
-                    .putInt(0).putLong(123).putShort(1).put(65).array()))
+                    .putInt(idleMs).putLong(123).putShort(1).put(65).array()))
             }
+            if (frame.kind == PierKind.PING && answersPing) receive(PierFrame(PierKind.PONG, id = frame.id))
             if (frame.kind == PierKind.REFRESH) {
                 receive(PierFrame(PierKind.RESPONSE, id = frame.id, payload = ByteBuffer.allocate(8).putLong(expiry).array()))
             }
@@ -52,7 +55,8 @@ class ClientTest {
             token: String = "user",
             onPush: (PierFrame) -> Unit = {},
             onClose: (PierClosed) -> Unit = {},
-        ) = PierClient.open("wss://pier.test/ws", { token }, 2000, onPush, onClose, this)
+            timeoutMs: Long = 2000,
+        ) = PierClient.open("wss://pier.test/ws", { token }, timeoutMs, onPush, onClose, this)
     }
 
     @Test fun frameWireFormat() {
@@ -121,7 +125,7 @@ class ClientTest {
 
     @Test fun rejectServiceCredentials() = runBlocking {
         val socket = Socket()
-        for (value in listOf("ward_sk_key", "till_sk_key", "parley_sk_key", "mk_key", "sk_key")) {
+        for (value in listOf("ward_sk_key", "till_sk_key", "parley_sk_key", "berth_enroll_x", "my-app_enroll_x", "mk_key", "sk_key")) {
             assertFailsWith<IllegalArgumentException> { socket.open(value) }
         }
         assertTrue(socket.frames.isEmpty())
@@ -176,5 +180,58 @@ class ClientTest {
         }
         assertTrue(result.needsSignIn)
         assertEquals(listOf("before", "after"), socket.frames.map { it.payload.decodeToString() })
+    }
+
+    @Test fun silentTransportClosesWithAReconnectableReason() = runBlocking {
+        val socket = Socket().apply { idleMs = 90; answersPing = false }
+        val closed = CompletableDeferred<PierClosed>()
+        val client = socket.open(onClose = { closed.complete(it) }, timeoutMs = 40)
+        val chatter = launch(Dispatchers.Default) {
+            while (!closed.isCompleted) {
+                runCatching { client.notify(1, byteArrayOf()) }
+                delay(5)
+            }
+        }
+        val reason = withTimeout(5000) { closed.await() }
+        chatter.cancelAndJoin()
+        assertEquals(-1, reason.reason)
+        assertTrue(reason.shouldReconnect)
+        assertTrue(socket.shut)
+    }
+
+    @Test fun answeredPingsKeepAQuietConnection() = runBlocking {
+        val socket = Socket().apply { idleMs = 90 }
+        var closed: PierClosed? = null
+        val client = socket.open(onClose = { closed = it }, timeoutMs = 200)
+        delay(600)
+        assertNull(closed)
+        assertTrue(socket.frames.count { it.kind == PierKind.PING } >= 2)
+        client.close()
+    }
+
+    /** TypeScript and Swift test the same table: 90 s idle timeout, 15 s request timeout. */
+    @Test fun heartbeatRules() {
+        fun start() = Heartbeat(90_000, 15_000, 0)
+        val ping = Heartbeat.Action.Ping
+        val lost = Heartbeat.Action.Lost
+        fun wait(ms: Long) = Heartbeat.Action.Wait(ms)
+        var beat = start()
+        assertEquals(wait(30_000), beat.check(0))
+        beat.sent(29_000) // Sending alone does not prove that anything arrives.
+        assertEquals(ping, beat.check(30_000))
+        assertEquals(wait(1000), beat.check(59_000))
+        assertEquals(lost, beat.check(60_000))
+        beat = start()
+        beat.received(29_000) // The server still needs a sign of life.
+        assertEquals(ping, beat.check(30_000))
+        beat.sent(30_000)
+        beat.received(31_000) // Any frame, not only a pong.
+        assertEquals(wait(15_000), beat.check(45_000))
+        beat = start()
+        assertEquals(ping, beat.check(30_000))
+        assertEquals(ping, beat.check(3_600_000)) // Slept for an hour: a fresh ping first.
+        assertEquals(wait(1000), beat.check(3_629_000))
+        assertEquals(lost, beat.check(3_630_000))
+        assertEquals(60_000, Heartbeat(90_000, 60_000, 0).wait)
     }
 }

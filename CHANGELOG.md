@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Gateways take the release of a releases bucket that was made anew, which they ignored until a restart, and report an error when NATS keeps answering with older releases.
 - The log of a reload counts the services in effect, and warns of `services` and `limits` that the published release decides otherwise.
+- clients: A connection that went silent is noticed in every language. The client closes it, and reconnects, when neither the answer to its ping nor anything else arrives within the request timeout. It waited for the network to report the loss, which can take many minutes.
+- clients: Kotlin refuses an enrollment key with a service prefix, such as `berth_enroll_`, as TypeScript and Swift do.
 
 ## [0.13.0] - 2026-12-30
 

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import LuminyraPier
+@testable import LuminyraPier
 
 private let endpoint = URL(string: "wss://gateway.test/ws")!
 private let welcome = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 65])
@@ -18,7 +18,7 @@ private let welcome = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 65])
 }
 
 @Test func rejectsSecretsAndInsecureTransport() async throws {
-    for token in ["", "ward_sk_test", "till_sk_test", "parley_sk_test", "sk_test", "Bearer x", "\n"] {
+    for token in ["", "ward_sk_test", "till_sk_test", "parley_sk_test", "berth_enroll_x", "my-app_enroll_x", "sk_test", "Bearer x", "\n"] {
         await #expect(throws: PierError.self) {
             _ = try await PierClient.connect(url: endpoint, accessToken: { token }, socket: { _ in
                 Issue.record("Unexpected socket")
@@ -33,6 +33,13 @@ private let welcome = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 65])
 
 private final class FakeSocket: PierSocket {
     let messages = AsyncStream<Data>.makeStream()
+    let idleMs: UInt8
+    let answersPing: Bool
+
+    init(idleMs: UInt8 = 0, answersPing: Bool = true) {
+        self.idleMs = idleMs
+        self.answersPing = answersPing
+    }
 
     func send(_ bytes: Data) async throws {
         let frame = try PierFrame(decoding: bytes)
@@ -40,7 +47,8 @@ private final class FakeSocket: PierSocket {
         switch frame.kind {
         case .auth:
             #expect(frame.payload == Data("user".utf8))
-            reply = .init(kind: .authOK, payload: welcome)
+            reply = .init(kind: .authOK, payload: Data([0, 0, 0, idleMs]) + welcome.dropFirst(4))
+        case .ping where answersPing: reply = .init(kind: .pong, id: frame.id)
         case .refresh:
             #expect(frame.payload == Data("fresh".utf8))
             reply = .init(kind: .response, id: frame.id, payload: Data([0, 0, 0, 0, 0, 0, 0, 42]))
@@ -165,4 +173,56 @@ private final class FakeSocket: PierSocket {
     guard case .retry = await iterator.next() else { Issue.record("Expected backoff"); return }
     await connection.close()
     guard case .stopped(nil) = await iterator.next() else { Issue.record("Expected local stop"); return }
+}
+
+@Test(.timeLimit(.minutes(1))) func silentTransportClosesWithAReconnectableReason() async throws {
+    let (events, sink) = AsyncStream<PierClosed>.makeStream()
+    let client = try await PierClient.connect(
+        url: endpoint, accessToken: { "user" }, timeout: .milliseconds(40),
+        socket: { _ in FakeSocket(idleMs: 90, answersPing: false) }, onClose: { sink.yield($0) })
+    let chatter = Task {
+        while !Task.isCancelled {
+            try await client.notify(command: 103)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+    defer { chatter.cancel() }
+    var iterator = events.makeAsyncIterator()
+    let closed = try #require(await iterator.next())
+    #expect(closed.reason == -1)
+    #expect(closed.shouldReconnect)
+}
+
+@Test func answeredPingsKeepAQuietConnection() async throws {
+    let client = try await PierClient.connect(
+        url: endpoint, accessToken: { "user" }, timeout: .milliseconds(200),
+        socket: { _ in FakeSocket(idleMs: 90) }, onClose: { #expect($0.reason == 0) })
+    try await Task.sleep(for: .milliseconds(600))
+    #expect(try await client.request(command: 2, payload: Data([1])) == Data([1]))
+    await client.close()
+}
+
+// TypeScript and Kotlin test the same table: 90 s idle timeout, 15 s request timeout.
+@Test func heartbeatRules() {
+    let zero = ContinuousClock.now
+    func at(_ seconds: Int) -> ContinuousClock.Instant { zero.advanced(by: .seconds(seconds)) }
+    func start() -> Heartbeat { Heartbeat(idle: .seconds(90), timeout: .seconds(15), now: zero) }
+    var beat = start()
+    #expect(beat.check(at: at(0)) == .wait(.seconds(30)))
+    beat.sent(at: at(29)) // Sending alone does not prove that anything arrives.
+    #expect(beat.check(at: at(30)) == .ping)
+    #expect(beat.check(at: at(59)) == .wait(.seconds(1)))
+    #expect(beat.check(at: at(60)) == .lost)
+    beat = start()
+    beat.received(at: at(29)) // The server still needs a sign of life.
+    #expect(beat.check(at: at(30)) == .ping)
+    beat.sent(at: at(30))
+    beat.received(at: at(31)) // Any frame, not only a pong.
+    #expect(beat.check(at: at(45)) == .wait(.seconds(15)))
+    beat = start()
+    #expect(beat.check(at: at(30)) == .ping)
+    #expect(beat.check(at: at(3600)) == .ping) // Slept for an hour: a fresh ping first.
+    #expect(beat.check(at: at(3629)) == .wait(.seconds(1)))
+    #expect(beat.check(at: at(3630)) == .lost)
+    #expect(Heartbeat(idle: .seconds(90), timeout: .seconds(60), now: zero).wait == .seconds(60))
 }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import {
   PierClient, PierClosed, PierKind, decodeClose, decodeFrame, decodeWelcome, encodeFrame,
 } from '@luminyra/pier'
+import { Heartbeat } from '../dist/heartbeat.js'
 
 const vectors = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url), 'utf8'))
 const hex = value => new Uint8Array(Buffer.from(value, 'hex'))
@@ -27,7 +28,7 @@ test('binary protocol matches moor wire format fixtures', () => {
   assert.throws(() => decodeWelcome(hex(payload).slice(0, -1)), TypeError)
 })
 
-function connection(options = {}) {
+function connection({ welcome = hex(vectors.welcome.payload), pong = false, ...options } = {}) {
   const sent = []
   const receive = (kind, id, payload, flags = 0) => ws.onmessage({
     data: encodeFrame({ kind, id, command: 0, payload, flags }).buffer,
@@ -37,8 +38,9 @@ function connection(options = {}) {
       const frame = decodeFrame(data)
       sent.push(frame)
       if (frame.kind === PierKind.auth) {
-        queueMicrotask(() => receive(PierKind.authOK, frame.id, hex(vectors.welcome.payload)))
+        queueMicrotask(() => receive(PierKind.authOK, frame.id, welcome))
       }
+      if (frame.kind === PierKind.ping && pong) queueMicrotask(() => receive(PierKind.pong, frame.id, hex('')))
       if (frame.kind === PierKind.refresh) {
         queueMicrotask(() => receive(PierKind.response, frame.id, hex(vectors.expiry.payload)))
       }
@@ -108,7 +110,65 @@ test('Pier cleans up a stalled handshake and rejects cleartext URLs', async () =
   await assert.rejects(connection({ timeoutMs: 10, socket: () => socket }).ready, { code: 'DEADLINE_EXCEEDED' })
   assert.ok(socket.closed)
   await assert.rejects(connection({ url: 'ws://gateway.test/ws' }).ready, TypeError)
-  for (const accessToken of ['sk_example', 'ward_sk_example', 'till_sk_example', 'parley_sk_example']) {
+  for (const accessToken of ['sk_example', 'ward_sk_example', 'till_sk_example', 'parley_sk_example', 'berth_enroll_example', 'my-app_enroll_example']) {
     await assert.rejects(connection({ accessToken }).ready, TypeError)
   }
+})
+
+function welcomeWithIdle(ms) {
+  const bytes = new Uint8Array(15)
+  new DataView(bytes.buffer).setUint32(0, ms)
+  bytes[13] = 1
+  bytes[14] = 65
+  return bytes
+}
+
+test('a transport that goes silent closes with the reconnectable reason, even while sending', async t => {
+  let lost
+  const closed = new Promise(resolve => { lost = resolve })
+  const { ready, sent, ws } = connection({ welcome: welcomeWithIdle(90), timeoutMs: 40, onClose: lost })
+  const client = await ready
+  const chatter = setInterval(() => { if (!ws.closed) client.notify(1, hex('')) }, 5)
+  t.after(() => {
+    clearInterval(chatter)
+    client.close()
+  })
+  const reason = await closed
+  assert.equal(reason.reason, -1)
+  assert.ok(reason.shouldReconnect)
+  assert.ok(ws.closed)
+  assert.ok(sent.some(frame => frame.kind === PierKind.ping))
+})
+
+test('a quiet connection that answers pings stays open', async () => {
+  let closed
+  const { ready, sent } = connection({ welcome: welcomeWithIdle(90), timeoutMs: 40, pong: true, onClose: e => { closed = e } })
+  const client = await ready
+  await new Promise(resolve => setTimeout(resolve, 400))
+  assert.equal(closed, undefined)
+  assert.ok(sent.filter(frame => frame.kind === PierKind.ping).length >= 2)
+  client.close()
+})
+
+test('heartbeat rules', () => {
+  // Kotlin and Swift test the same table: 90 s idle timeout, 15 s request timeout.
+  const start = () => new Heartbeat(90_000, 15_000, 0)
+  let beat = start()
+  assert.equal(beat.check(0), 30_000)
+  beat.sent(29_000) // Sending alone does not prove that anything arrives.
+  assert.equal(beat.check(30_000), 'ping')
+  assert.equal(beat.check(59_000), 1000)
+  assert.equal(beat.check(60_000), 'lost')
+  beat = start()
+  beat.received(29_000) // The server still needs a sign of life.
+  assert.equal(beat.check(30_000), 'ping')
+  beat.sent(30_000)
+  beat.received(31_000) // Any frame, not only a pong.
+  assert.equal(beat.check(45_000), 15_000)
+  beat = start()
+  assert.equal(beat.check(30_000), 'ping')
+  assert.equal(beat.check(3_600_000), 'ping') // Slept for an hour: a fresh ping first.
+  assert.equal(beat.check(3_629_000), 1000)
+  assert.equal(beat.check(3_630_000), 'lost')
+  assert.equal(new Heartbeat(90_000, 60_000, 0).wait, 60_000)
 })
