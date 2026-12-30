@@ -22,6 +22,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - clients: A connection that went silent is noticed in every language. The client closes it, and reconnects, when neither the answer to its ping nor anything else arrives within the request timeout. It waited for the network to report the loss, which can take many minutes.
 - clients: Kotlin refuses an enrollment key with a service prefix, such as `berth_enroll_`, as TypeScript and Swift do.
 
+## [sdk 0.3.0, api 0.1.2] - 2026-12-31
+
+Released as `sdk/v0.3.0`, `api/v0.1.2`.
+
+### Added
+
+- sdk: `sdk/admin` calls the management listener from a trusted backend: status, cluster, audit log, devices, publish, rollback, drain and kick.
+
+### Changed
+
+- api: `CodeTooLarge` is documented for a reply larger than `connections.max_frame_bytes`, and the reasons for deleted and disabled users for machines too.
+
 ## [0.13.0] - 2026-12-30
 
 Released as `v0.13.0`.
