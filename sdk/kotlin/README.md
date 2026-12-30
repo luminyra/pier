@@ -7,7 +7,7 @@ Connect to Pier over a binary WebSocket for RPC and server push.
 This standalone Kotlin/JVM library uses JDK 17 and Kotlin 2.5.0. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
 
 ```kotlin
-includeBuild("../pier/clients/android") { name = "luminyra-pier" }
+includeBuild("../pier/sdk/kotlin") { name = "luminyra-pier" }
 ```
 
 In the application module's `build.gradle.kts`, use the local dependency with Maven Central enabled.
@@ -70,4 +70,4 @@ Check the returned `PierClosed` for permanent closure. Cancel and join the job b
 
 ## Tests
 
-From the Luminyra workspace root run `tug dev run -C pier/clients/android -- gradle test`. Tests use a simulated transport and require no credentials.
+From the Luminyra workspace root run `tug dev run -C pier/sdk/kotlin -- gradle test`. Tests use a simulated transport and require no credentials.

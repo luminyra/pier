@@ -23,7 +23,7 @@ import pier "github.com/luminyra/pier/api"
 
 ## Who sent a request
 
-The caller is not in the `Pier-*` headers. pier writes it in the `Identity-*` headers of [seal/pass](https://github.com/luminyra/seal/tree/main/pass): subject, app, session, device, platform, issuer, roles, organization and scopes of the caller's ward access token, signed with `Identity-Signature` when pier has `auth.identity.secret`. A Go backend reads them with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk), the same way it reads what [quay](https://github.com/luminyra/quay) signs over HTTP:
+The caller is not in the `Pier-*` headers. pier writes it in the `Identity-*` headers of [seal/pass](https://github.com/luminyra/seal/tree/main/pass): subject, app, session, device, platform, issuer, roles, organization and scopes of the caller's ward access token, signed with `Identity-Signature` when pier has `auth.identity.secret`. A Go backend reads them with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk/go), the same way it reads what [quay](https://github.com/luminyra/quay) signs over HTTP:
 
 ```go
 verifier, err := ward.NewVerifier(ward.VerifierConfig{Issuer: issuer, Apps: apps, GatewaySecrets: []string{secret}})

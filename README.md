@@ -5,7 +5,7 @@
 pier is the long-connection gateway of an instant messaging platform. Android, iOS, macOS, Windows and web clients stay connected to a pier node for hours; pier checks who they are, keeps the connection alive, hands each request to the backend service that owns it over NATS, and lets any backend push frames to any device. It never looks inside a request or a push, so backends change their messages without redeploying pier.
 
 - **Thin by design.** The high 16 bits of a command name a service, configured in one TOML file; pier forwards the payload untouched to `<rpc_prefix>.<subject>` with NATS request and reply, and returns the answer. Frames of one connection are forwarded one at a time, so a user's messages reach the backend in the order they were sent.
-- **ward's tokens.** Connections authenticate with [ward](https://github.com/luminyra/ward) access tokens, checked with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk) against its keys, and refresh them in band. ward's events, from NATS or by webhook, close the connections of ended sessions and of deleted or disabled users at once.
+- **ward's tokens.** Connections authenticate with [ward](https://github.com/luminyra/ward) access tokens, checked with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk/go) against its keys, and refresh them in band. ward's events, from NATS or by webhook, close the connections of ended sessions and of deleted or disabled users at once.
 - **One identity for backends.** pier forwards the caller in the signed `Identity-*` headers of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), the same headers [quay](https://github.com/luminyra/quay) signs over HTTP, so a backend reads who is calling one way on both paths.
 - **Push from anywhere.** A backend delivers to a user's devices with a `moor.Router` on the same NATS cluster, whichever node holds them, and sees which devices are online and which apps are in the background.
 - **Apps kept apart.** Connections are keyed by app and user, so apps that share ward's pool of users never reach, replace or close each other's connections.
@@ -14,9 +14,18 @@ pier is the long-connection gateway of an instant messaging platform. Android, i
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/pier/cover-v4.webp" alt="A mooring line stays looped around a red bollard as the water moves." width="640"></p>
 
-**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android)
+**Client SDKs** · [TypeScript](sdk/typescript) · [Swift](sdk/swift) · [Kotlin](sdk/kotlin)
 
-Use these clients for WebSocket authentication, requests and push. Use a Ward user token for the connection. Backends send pushes through the [Go SDK](sdk).
+Use these clients for WebSocket authentication, requests and push. Use a Ward user token for the connection. Backends send pushes through the [Go SDK](sdk/go).
+
+The unified SDK Generator packages these existing clients as runtime-only SDKs
+through [`scripts/generate-sdk.sh`](scripts/generate-sdk.sh). Pier forwards
+opaque application payloads, so the generated packages expose frame handling,
+generic byte-payload operations, heartbeat, and close/error types only. They do
+not invent typed business methods or payload models. The manifest includes TCP
+and WebSocket as server transports, while the client sources currently provide
+WebSocket adapters only. See [the runtime boundary](docs/sdk-runtime.md) for
+the target layout and generation contract.
 
 ## Contents
 
@@ -385,7 +394,7 @@ Requests for service `{id: 1, name: chat}` arrive on `im.rpc.chat`, as [dove](ht
 | `Pier-Transport` | `tcp` or `ws`. |
 | `traceparent`, `tracestate` | W3C trace context of pier's span. |
 
-The `Identity-*` headers are those of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), which [quay](https://github.com/luminyra/quay) also signs for HTTP requests. Give pier and the backends the same identity secret and read them with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk): `verifier.ReadIdentity(pass.MapCarrier(req.Headers))` checks the signature and that the app is one of the verifier's, and returns a `ward.Identity`. Without a secret, pier writes them unsigned; read them with `pass.Read` only where NATS accounts or permissions ensure that nothing but pier publishes on `im.rpc.>`. Answer with a `dove.Responder` in a queue group, so that the replicas of a service share the requests:
+The `Identity-*` headers are those of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), which [quay](https://github.com/luminyra/quay) also signs for HTTP requests. Give pier and the backends the same identity secret and read them with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk/go): `verifier.ReadIdentity(pass.MapCarrier(req.Headers))` checks the signature and that the app is one of the verifier's, and returns a `ward.Identity`. Without a secret, pier writes them unsigned; read them with `pass.Read` only where NATS accounts or permissions ensure that nothing but pier publishes on `im.rpc.>`. Answer with a `dove.Responder` in a queue group, so that the replicas of a service share the requests:
 
 <!-- Uses github.com/luminyra/pier/api as pier, github.com/luminyra/ward/sdk as ward and github.com/luminyra/seal/pass. -->
 ```go
@@ -431,7 +440,7 @@ An error's outermost `errs.Code` becomes the client's `code`, and its `errs.Publ
 
 ### Pushing to devices
 
-Backends push with [pier/sdk](sdk), a `moor.Router` over pier's route bucket and push prefix that it binds on first use; they need no node IDs, which the routes name.
+Backends push with [pier/sdk](sdk/go), a `moor.Router` over pier's route bucket and push prefix that it binds on first use; they need no node IDs, which the routes name.
 
 pier keys every connection by **app and user**: moor's user is `<app>:<user>`, `pier.UserKey(who.AppID, who.UserID)`, such as `01J9ZQ4M3V6B7N8P9R0S1T2U3W:0193c1d2-…`. ward lets several apps share one pool of users, so the same user ID signs in to each of them; with the app in the key, a backend of one app reaches only that app's devices, a device signing in to one app does not replace its connection to another, and ward's webhooks for one app close only that app's connections. The SDK's `User(app, user)` builds such a target; a target of the bare user ID matches no connection, so nothing is delivered.
 
@@ -483,7 +492,7 @@ curl -s "${admin[@]}" -d '{"url":"http://pier.chat.svc:8080/hooks/ward","eventTy
 # {"webhook":{...},"secret":"whsec_..."}
 ```
 
-and put each app's secret in `ward.webhook.app_secrets` under its ID, or the secret of a webhook of every app in `ward.webhook.secrets`. pier verifies each webhook with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk) and answers 204, 401 to one ward did not sign, and 500 when a kick failed, which ward retries. ward gives an app up to 20 webhooks, so the app's backend has webhooks of its own; pier no longer passes them on.
+and put each app's secret in `ward.webhook.app_secrets` under its ID, or the secret of a webhook of every app in `ward.webhook.secrets`. pier verifies each webhook with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk/go) and answers 204, 401 to one ward did not sign, and 500 when a kick failed, which ward retries. ward gives an app up to 20 webhooks, so the app's backend has webhooks of its own; pier no longer passes them on.
 
 ## Operating
 
@@ -524,7 +533,7 @@ The connection metrics come from [otelmoor](https://github.com/luminyra/obs/tree
 
 ## Development
 
-pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; a standalone checkout uses the released versions in `go.mod`. The repository holds three modules: pier itself, [`api`](api), the contract with backends, released with `api/vX.Y.Z` tags, and [`sdk`](sdk), the Go SDK of backends, released with `sdk/vX.Y.Z` tags.
+pier needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself; a standalone checkout uses the released versions in `go.mod`. The repository holds three modules: pier itself, [`api`](api), the contract with backends, released with `api/vX.Y.Z` tags, and [`sdk`](sdk/go), the Go SDK of backends, released with `sdk/vX.Y.Z` tags.
 
 ```sh
 make check   # Formatting, module, vet and go fix checks; race tests with at least 90% coverage
