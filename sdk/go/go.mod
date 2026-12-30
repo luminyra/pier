@@ -1,4 +1,4 @@
-module github.com/luminyra/pier/sdk
+module github.com/luminyra/pier/sdk/go
 
 go 1.27.0
 

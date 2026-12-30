@@ -8,7 +8,7 @@
 // bucket, which pier's nodes create: a backend never changes its replicas
 // and needs no permission to manage its stream. Import it as
 //
-//	pier "github.com/luminyra/pier/sdk"
+//	pier "github.com/luminyra/pier/sdk/go"
 //
 // and the contract, with the defaults and UserKey, as
 //

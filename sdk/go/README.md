@@ -3,7 +3,7 @@
 The Go SDK of [pier](https://github.com/luminyra/pier) for backends: push frames to a user's connected devices, close their connections and look them up, over the NATS cluster that pier's nodes share, whichever node holds them.
 
 ```sh
-go get github.com/luminyra/pier/sdk
+go get github.com/luminyra/pier/sdk/go
 ```
 
 The package is named `pier`; the contract, with the commands, the defaults and `UserKey`, is [`pier/api`](../api):
@@ -11,7 +11,7 @@ The package is named `pier`; the contract, with the commands, the defaults and `
 ```go
 import (
 	pierapi "github.com/luminyra/pier/api"
-	pier "github.com/luminyra/pier/sdk"
+	pier "github.com/luminyra/pier/sdk/go"
 )
 
 nc, err := dovenats.Connect(dovenats.Connection{URL: natsURL}, dovenats.ConnectOptions{Name: "orders", Logger: logger, Retry: true})
@@ -48,7 +48,7 @@ Keep the listener and credentials private.
 ```go
 import (
     "context"
-    "github.com/luminyra/pier/sdk/admin"
+    "github.com/luminyra/pier/sdk/go/admin"
 )
 
 func snapshot(ctx context.Context, token string) (admin.Status, error) {

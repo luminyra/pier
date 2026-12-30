@@ -5,6 +5,7 @@ plugins {
 }
 
 group = "dev.luminyra"
+version = "0.1.0"
 
 repositories { mavenCentral() }
 

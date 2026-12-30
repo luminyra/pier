@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/luminyra/pier/sdk/admin"
+	"github.com/luminyra/pier/sdk/go/admin"
 )
 
 const (

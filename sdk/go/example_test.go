@@ -6,7 +6,7 @@ import (
 
 	dovenats "github.com/luminyra/dove/nats"
 	pierapi "github.com/luminyra/pier/api"
-	pier "github.com/luminyra/pier/sdk"
+	pier "github.com/luminyra/pier/sdk/go"
 )
 
 func Example() {

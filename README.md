@@ -396,7 +396,7 @@ Requests for service `{id: 1, name: chat}` arrive on `im.rpc.chat`, as [dove](ht
 
 The `Identity-*` headers are those of [seal/pass](https://github.com/luminyra/seal/tree/main/pass), which [quay](https://github.com/luminyra/quay) also signs for HTTP requests. Give pier and the backends the same identity secret and read them with [ward's SDK](https://github.com/luminyra/ward/tree/main/sdk/go): `verifier.ReadIdentity(pass.MapCarrier(req.Headers))` checks the signature and that the app is one of the verifier's, and returns a `ward.Identity`. Without a secret, pier writes them unsigned; read them with `pass.Read` only where NATS accounts or permissions ensure that nothing but pier publishes on `im.rpc.>`. Answer with a `dove.Responder` in a queue group, so that the replicas of a service share the requests:
 
-<!-- Uses github.com/luminyra/pier/api as pier, github.com/luminyra/ward/sdk as ward and github.com/luminyra/seal/pass. -->
+<!-- Uses github.com/luminyra/pier/api as pier, github.com/luminyra/ward/sdk/go as ward and github.com/luminyra/seal/pass. -->
 ```go
 verifier, err := ward.NewVerifier(ward.VerifierConfig{Issuer: issuer, Apps: apps, GatewaySecrets: []string{identitySecret}})
 if err != nil {
