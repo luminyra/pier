@@ -13,7 +13,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/resil"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 

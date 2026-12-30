@@ -27,7 +27,7 @@ import (
 	"github.com/luminyra/pier/internal/gateway"
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )

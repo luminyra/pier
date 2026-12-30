@@ -31,7 +31,7 @@ import (
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	natsgo "github.com/nats-io/nats.go"
 )
 

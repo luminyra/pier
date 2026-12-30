@@ -17,7 +17,7 @@ import (
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal/box"
 	"github.com/luminyra/veto"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 )
 
 func nonNegative(p *veto.Collector, field string, d time.Duration) {

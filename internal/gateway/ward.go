@@ -11,7 +11,7 @@ import (
 	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/pier/internal/config"
 	"github.com/luminyra/ward/event"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 )
 
 // Kicker closes connections anywhere in the cluster, as *moor.Router does.

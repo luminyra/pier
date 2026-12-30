@@ -10,7 +10,7 @@ import (
 	pier "github.com/luminyra/pier/api"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/pass"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 )
 
 // Authenticator checks a Bearer authorization value and returns a context

@@ -19,7 +19,7 @@ import (
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/trans"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
