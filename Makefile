@@ -23,7 +23,8 @@ fmt: ## Format Go files
 	gofmt -w .
 
 fmt-check: ## Check formatting
-	@test -z "$$(gofmt -l .)"
+	@files="$$(gofmt -l .)" || exit 1; \
+	test -z "$$files" || { echo "Run gofmt on:"; echo "$$files"; exit 1; }
 
 TIDY = GOWORK=off $(GO) mod tidy -diff
 
@@ -34,10 +35,11 @@ vet: ## Run static analysis in every module
 	$(call in_modules,$(GO) vet ./...)
 
 fix: ## Fail if go fix would change a file in any module (the CI gate)
-	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
-		dir=$$(dirname "$$mod"); out=$$(cd "$$dir" && $(GO) fix -diff ./...) || status=1; \
-		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
-	done; exit $$status
+	@test -f go.mod && find . -name go.mod -not -path './.git/*' -exec sh -c ' \
+		status=0; for mod do \
+			dir=$${mod%/*}; out=$$(cd "$$dir" && $(GO) fix -diff ./...) || status=1; \
+			if [ -n "$$out" ]; then printf "%s\n" "$$out"; status=1; fi; \
+		done; exit $$status' sh {} +
 
 lint: ## Run golangci-lint with .golangci.yml in every module (not part of check)
 	$(call in_modules,golangci-lint run --config $(CURDIR)/.golangci.yml ./...)
@@ -49,9 +51,14 @@ test: ## Run tests
 cover: ## Verify coverage with randomized race tests in each module
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
 	for module in $(MODULES); do (cd "$$module" && \
-		pkg=. && if [ "$$module" = "." ]; then pkg=$$($(GO) list ./... | grep -v /examples/ | paste -sd, -); fi && \
+		pkg=. && if [ "$$module" = "." ]; then \
+			$(GO) list ./... > "$$tmp/packages" && \
+			grep -v '/examples/' "$$tmp/packages" > "$$tmp/included" && \
+			pkg=$$(paste -sd, "$$tmp/included"); \
+		fi && \
 		$(GO) test -race -shuffle=on -count=1 -coverpkg="$$pkg" -coverprofile="$$tmp/cover" ./... && \
-		$(GO) tool cover -func="$$tmp/cover" | awk -v min="$(COVER_MIN)" '/^total:/ { print; exit ($$NF+0 < min) }'); done
+		$(GO) tool cover -func="$$tmp/cover" > "$$tmp/report" && \
+		awk -v min="$(COVER_MIN)" '/^total:/ { print; ok = ($$NF+0 >= min) } END { exit !ok }' "$$tmp/report"); done
 
 vuln: ## Scan for reachable vulnerabilities
 	$(call in_modules,govulncheck ./...)
