@@ -1,12 +1,23 @@
 {
   "name": "@luminyra/pier",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browser client for Luminyra Pier",
+  "homepage": "https://luminyra.dev/docs/pier/",
+  "bugs": "https://github.com/luminyra/pier/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luminyra/pier.git",
+    "directory": "sdk/typescript"
+  },
+  "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

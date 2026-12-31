@@ -12,9 +12,19 @@ jobs:
     # Install the tagged module through the public proxy, as a user would.
     uses: luminyra/.github/.github/workflows/release.yml@main
 
-  publish:
+  npm:
+    # Publish the package of a client's tag. npm trusts this file by its name.
     needs: install
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: startsWith(github.ref_name, 'sdk/typescript/') || startsWith(github.ref_name, 'sdk/react/')
+    permissions:
+      contents: read
+      id-token: write
+    uses: luminyra/.github/.github/workflows/npm.yml@beb397912b646243b6930c2dd2227d968cc81d25
+
+  publish:
+    needs: [install, npm]
+    # Tags of other modules skip npm.
+    if: ${{ !failure() && !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' }}
     permissions:
       contents: write
     uses: luminyra/.github/.github/workflows/publish.yml@e055938f498fa5ce747b13d9eb13a007fdf5e013
