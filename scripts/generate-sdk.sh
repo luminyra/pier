@@ -61,9 +61,11 @@ case "${SDK_TARGET}" in
             "${target_directory}/Sources/LuminyraPier/"
         ;;
     kotlin)
-        mkdir -p "${target_directory}/src/main/kotlin/dev/luminyra/pier"
-        cp "${repository_directory}"/sdk/kotlin/src/main/kotlin/dev/luminyra/pier/*.kt \
-            "${target_directory}/src/main/kotlin/dev/luminyra/pier/"
+        for source_set in commonMain javaMain iosMain; do
+            sources="src/${source_set}/kotlin/dev/luminyra/pier"
+            mkdir -p "${target_directory}/${sources}"
+            cp "${repository_directory}/sdk/kotlin/${sources}"/*.kt "${target_directory}/${sources}/"
+        done
         ;;
 esac
 

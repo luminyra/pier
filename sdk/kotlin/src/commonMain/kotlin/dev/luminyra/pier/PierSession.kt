@@ -1,8 +1,12 @@
 package dev.luminyra.pier
 
-import java.util.concurrent.atomic.AtomicBoolean
+import io.ktor.client.HttpClient
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * Run in a caller-owned coroutine. Cancel that job to disconnect, including during backoff.
@@ -18,7 +22,7 @@ class PierSession(
     private val maxDelayMs: Long = 30_000,
     timeoutMs: Long = 15_000,
     onPush: (PierFrame) -> Unit = {},
-    httpClient: okhttp3.OkHttpClient = okhttp3.OkHttpClient(),
+    httpClient: HttpClient = defaultHttpClient(),
 ) {
     init {
         require(refreshAheadMs >= 0 && minDelayMs > 0 && maxDelayMs >= minDelayMs)
@@ -28,7 +32,7 @@ class PierSession(
     internal var connect: suspend ((PierClosed) -> Unit) -> PierClient = { closed ->
         PierClient.connect(url, accessToken, timeoutMs, onPush, closed, httpClient)
     }
-    private val running = AtomicBoolean()
+    private val running = Mutex()
     @Volatile var connection: PierClient? = null
         private set
 
@@ -37,13 +41,13 @@ class PierSession(
         onDisconnected: (PierClosed) -> Unit = {},
         onConnected: suspend (PierClient) -> Unit = {},
     ): PierClosed {
-        check(running.compareAndSet(false, true)) { "Session is already running" }
+        check(running.tryLock()) { "Session is already running" }
         try {
             var backoff = minDelayMs
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val closed = CompletableDeferred<PierClosed>()
-                val start = System.nanoTime()
+                val start = TimeSource.Monotonic.markNow()
                 val reason = try {
                     connect { closed.complete(it) }.use { socket ->
                         connection = socket
@@ -72,23 +76,23 @@ class PierSession(
                 if (reason.reason == 2 && renew().isNullOrEmpty()) {
                     throw PierError("UNAUTHENTICATED", "User token required")
                 }
-                if (System.nanoTime() - start >= 60_000_000_000L) backoff = minDelayMs
+                if (start.elapsedNow() >= 60.seconds) backoff = minDelayMs
                 delay(Random.nextLong(maxOf(1, backoff / 2), backoff + 1))
                 backoff = minOf(maxDelayMs, backoff * 2)
             }
         } finally {
-            running.set(false)
+            running.unlock()
         }
     }
 
     private suspend fun renewUntilClosed(socket: PierClient, closed: Deferred<PierClosed>) {
         var expiry = expiresAtMs() ?: return
         while (!closed.isCompleted) {
-            val remaining = expiry - System.currentTimeMillis()
+            val remaining = expiry - now()
             delay((remaining - minOf(refreshAheadMs, remaining.coerceAtLeast(0) / 2)).coerceAtLeast(1))
             if (closed.isCompleted) return
             val next = socket.refresh(renew) ?: return
-            if (next <= System.currentTimeMillis() || next <= expiry) {
+            if (next <= now() || next <= expiry) {
                 throw PierError("PIER_TOKEN_NOT_RENEWED", "Renewal did not extend the session")
             }
             expiry = next

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [sdk/kotlin 0.2.0] - 2026-12-31
+
+Released as `sdk/kotlin/v0.2.0`.
+
+### Added
+
+- clients: The Kotlin client is a Kotlin Multiplatform library for the JVM, Android and iOS.
+
+### Changed
+
+- clients: **Breaking** in Kotlin: `httpClient` is a Ktor `HttpClient` instead of an `OkHttpClient`, `PierError` and `PierClosed` are `kotlinx.io.IOException`s (still `java.io.IOException` on the JVM and Android), `PierClient` is an `AutoCloseable` instead of a `java.io.Closeable`, and Android needs API 26.
+
 ## [0.14.0] - 2026-12-31
 
 Released as `v0.14.0`.

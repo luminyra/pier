@@ -13,7 +13,7 @@ sources already maintained by this repository for each requested target:
 | Go | `api/pier.go` | Wire/API contract, frame-related constants, request and error types |
 | TypeScript | `sdk/typescript/src/*.ts` | WebSocket frame client, session, heartbeat, close and error types |
 | Swift | `sdk/swift/Sources/LuminyraPier/*.swift` | WebSocket frame client, reconnecting connection, heartbeat, close and error types |
-| Kotlin | `sdk/kotlin/src/main/kotlin/dev/luminyra/pier/*.kt` | WebSocket frame client, reconnecting session, heartbeat, close and error types |
+| Kotlin | `sdk/kotlin/src/{commonMain,javaMain,iosMain}/kotlin/dev/luminyra/pier/*.kt` | WebSocket frame client, reconnecting session, heartbeat, close and error types |
 
 The generated output exposes generic byte-payload operations such as request,
 notify, refresh, push delivery, and the Pier background control command. It

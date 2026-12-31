@@ -1,55 +1,40 @@
 package dev.luminyra.pier
 
-import java.nio.ByteBuffer
 import kotlin.test.*
 import kotlinx.coroutines.*
-import okhttp3.*
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
+
+internal fun bytes(value: Long, size: Int) = ByteArray(size) { (value ushr 8 * (size - 1 - it)).toByte() }
 
 class ClientTest {
-    private class Socket : WebSocket, WebSocket.Factory {
+    /** A server that answers at once. */
+    private class Socket : PierSocket, PierSocket.Factory {
         val frames = mutableListOf<PierFrame>()
-        lateinit var listener: WebSocketListener
-        lateinit var target: Request
+        lateinit var listener: PierSocket.Listener
         var shut = false
         var expiry = 321L
-        var idleMs = 0
+        var idleMs = 0L
         var answersPing = true
 
-        override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+        override fun connect(url: String, listener: PierSocket.Listener): PierSocket {
             this.listener = listener
-            target = request
-            listener.onOpen(this, Response.Builder().request(request)
-                .protocol(Protocol.HTTP_1_1).code(101).message("test").build())
+            listener.opened(this)
             return this
         }
 
-        override fun request() = target
-        override fun queueSize() = 0L
-        override fun send(text: String) = error("Binary frames only")
-
-        override fun send(bytes: ByteString): Boolean {
-            val frame = PierFrame.decode(bytes.toByteArray())
-            frames += frame
-            if (frame.kind == PierKind.AUTH) {
-                receive(PierFrame(PierKind.AUTH_OK, id = 1, payload = ByteBuffer.allocate(15)
-                    .putInt(idleMs).putLong(123).putShort(1).put(65).array()))
+        override fun send(frame: ByteArray): Boolean {
+            val sent = PierFrame.decode(frame)
+            frames += sent
+            if (sent.kind == PierKind.AUTH) {
+                receive(PierFrame(PierKind.AUTH_OK, id = 1, payload = bytes(idleMs, 4) + bytes(123, 8) + bytes(1, 2) + 65))
             }
-            if (frame.kind == PierKind.PING && answersPing) receive(PierFrame(PierKind.PONG, id = frame.id))
-            if (frame.kind == PierKind.REFRESH) {
-                receive(PierFrame(PierKind.RESPONSE, id = frame.id, payload = ByteBuffer.allocate(8).putLong(expiry).array()))
-            }
+            if (sent.kind == PierKind.PING && answersPing) receive(PierFrame(PierKind.PONG, id = sent.id))
+            if (sent.kind == PierKind.REFRESH) receive(PierFrame(PierKind.RESPONSE, id = sent.id, payload = bytes(expiry, 8)))
             return true
         }
 
-        override fun close(code: Int, reason: String?): Boolean {
-            shut = true
-            return true
-        }
-
+        override fun close() { shut = true }
         override fun cancel() { shut = true }
-        fun receive(frame: PierFrame) = listener.onMessage(this, frame.encode().toByteString())
+        fun receive(frame: PierFrame) = listener.received(frame.encode())
 
         suspend fun open(
             token: String = "user",
@@ -67,6 +52,9 @@ class ClientTest {
         assertContentEquals(raw, frame.encode())
         assertFailsWith<IllegalArgumentException> { PierFrame.decode(raw.copyOf(16)) }
         assertFailsWith<IllegalArgumentException> { PierWelcome.decode(ByteArray(13)) }
+        val high = PierFrame(PierKind.PUSH, flags = 65535, command = -2, id = -1).encode()
+        assertEquals(listOf(65535, -2, -1), PierFrame.decode(high).run { listOf(flags, command, id) })
+        assertEquals(0xffff_ffffL, PierWelcome.decode(bytes(0xffff_ffffL, 4) + ByteArray(10)).idleMs)
     }
 
     @Test fun authPushRefreshAndClose() = runBlocking {
@@ -131,6 +119,17 @@ class ClientTest {
         assertTrue(socket.frames.isEmpty())
     }
 
+    @Test fun rejectAddressesThatCouldLeakTheToken() = runBlocking {
+        val none = PierSocket.Factory { _, _ -> error("Unexpected connection") }
+        for (url in listOf("ws://pier.test/ws", "ws://localhost@pier.test/", "ws://localhost\\@pier.test/", "ws://localhost.pier.test/",
+            "https://pier.test/", "wss://user:password@pier.test/", "wss://pier.test/#a", "wss:// pier.test/", "wss://")) {
+            assertFailsWith<IllegalArgumentException>(url) { PierClient.open(url, { "user" }, 1000, {}, {}, none) }
+        }
+        for (url in listOf("ws://localhost:1/ws", "ws://127.0.0.1/", "ws://[::1]:9/", "wss://pier.test/ws?client_platform=ios")) {
+            assertFailsWith<IllegalStateException>(url) { PierClient.open(url, { "user" }, 1000, {}, {}, none) }
+        }
+    }
+
     @Test fun retriesOnlyRecoverableReasonsAndDoesNotReplay() = runBlocking {
         val sockets = mutableListOf<Socket>()
         val session = PierSession("wss://pier.test/ws", { "token" }, minDelayMs = 1, maxDelayMs = 1)
@@ -152,9 +151,9 @@ class ClientTest {
 
     @Test fun proactiveRenewalAndCancellation() = runBlocking {
         val socket = Socket()
-        socket.expiry = System.currentTimeMillis() + 120_000
+        socket.expiry = now() + 120_000
         val renewed = CompletableDeferred<Unit>()
-        val session = PierSession("wss://pier.test/ws", { "before" }, { System.currentTimeMillis() + 5 },
+        val session = PierSession("wss://pier.test/ws", { "before" }, { now() + 5 },
             { renewed.complete(Unit); "after" })
         session.connect = { socket.open(onClose = it) }
         val job = launch { session.run() }
@@ -188,7 +187,7 @@ class ClientTest {
         val client = socket.open(onClose = { closed.complete(it) }, timeoutMs = 40)
         val chatter = launch(Dispatchers.Default) {
             while (!closed.isCompleted) {
-                runCatching { client.notify(1, byteArrayOf()) }
+                try { client.notify(1, byteArrayOf()) } catch (_: PierClosed) {}
                 delay(5)
             }
         }

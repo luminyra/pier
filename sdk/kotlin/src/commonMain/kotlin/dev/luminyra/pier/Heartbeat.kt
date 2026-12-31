@@ -1,5 +1,8 @@
 package dev.luminyra.pier
 
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+
 /**
  * Decides when to ping and when a silent connection is lost. Times are wall
  * clock milliseconds, which also advance while the device sleeps.
@@ -15,20 +18,21 @@ internal class Heartbeat(idleMs: Long, timeoutMs: Long, now: Long) {
     val quiet = maxOf(1L, idleMs / 3)
     /** Pier answers a ping only after the request it is forwarding, so allow the longer of the two. */
     val wait = maxOf(timeoutMs, quiet)
+    private val lock = reentrantLock()
     private var sent = now
     private var received = now
     private var pinged: Long? = null
 
-    @Synchronized fun sent(now: Long) { sent = now }
+    fun sent(now: Long) = lock.withLock { sent = now }
 
     /** Any frame proves that the connection is alive. */
-    @Synchronized fun received(now: Long) {
+    fun received(now: Long) = lock.withLock {
         received = now
         pinged = null
     }
 
     /** Send a ping, give up, or check again after a while. */
-    @Synchronized fun check(now: Long): Action {
+    fun check(now: Long): Action = lock.withLock {
         val last = pinged
         if (last != null) {
             val elapsed = now - last

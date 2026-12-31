@@ -1,17 +1,27 @@
 package dev.luminyra.pier
 
-import java.io.Closeable
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
-import java.nio.ByteBuffer
+import io.ktor.client.HttpClient
+import io.ktor.http.Url
+import io.ktor.http.isSecure
+import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.*
-import okhttp3.*
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 
 /** Prefixes of credentials that never belong in an app, such as ward_sk_ or enroll_. */
 private val serviceKey = Regex("^(?:(?:[a-z0-9][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)", RegexOption.IGNORE_CASE)
+
+internal fun now() = Clock.System.now().toEpochMilliseconds()
+
+/** Ktor itself completes or repairs what is not an address. */
+private fun checkAddress(value: String) {
+    val valid = Regex("^wss?://[^/?#]").containsMatchIn(value) && value.none { it <= ' ' || it == '\\' || it == '#' }
+    val url = if (valid) runCatching { Url(value) }.getOrNull() else null
+    require(url != null && url.user == null && url.password == null && url.host.isNotEmpty() &&
+        (url.protocol.isSecure() || url.host.lowercase() in setOf("localhost", "127.0.0.1", "[::1]"))) { "Invalid Pier URL" }
+}
 
 private suspend fun credentials(source: suspend () -> String?): ByteArray {
     val token = source()?.takeIf { it.isNotEmpty() }
@@ -28,14 +38,15 @@ class PierClient private constructor(
     private val timeoutMs: Long,
     private val onPush: (PierFrame) -> Unit,
     private val onClose: (PierClosed) -> Unit,
-) : Closeable {
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ready = CompletableDeferred<PierWelcome>()
-    private val sequence = AtomicInteger(1)
-    private val pending = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
-    private val closed = AtomicReference<PierClosed?>(null)
+    private val sequence = atomic(1)
+    private val lock = reentrantLock()
+    private val pending = mutableMapOf<Int, CompletableDeferred<ByteArray>>()
+    private val closed = atomic<PierClosed?>(null)
     @Volatile private var heartbeat: Heartbeat? = null
-    @Volatile private var socket: WebSocket? = null
+    @Volatile private var socket: PierSocket? = null
     lateinit var welcome: PierWelcome
         private set
 
@@ -46,14 +57,8 @@ class PierClient private constructor(
             timeoutMs: Long = 15_000,
             onPush: (PierFrame) -> Unit = {},
             onClose: (PierClosed) -> Unit = {},
-            httpClient: OkHttpClient = OkHttpClient(),
-        ): PierClient {
-            val factory = httpClient.newBuilder()
-                .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE)
-                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-                .build()
-            return open(url, accessToken, timeoutMs, onPush, onClose, factory)
-        }
+            httpClient: HttpClient = defaultHttpClient(),
+        ): PierClient = open(url, accessToken, timeoutMs, onPush, onClose, httpClient.socketFactory())
 
         internal suspend fun open(
             url: String,
@@ -61,18 +66,14 @@ class PierClient private constructor(
             timeoutMs: Long,
             onPush: (PierFrame) -> Unit,
             onClose: (PierClosed) -> Unit,
-            factory: WebSocket.Factory,
+            factory: PierSocket.Factory,
         ): PierClient {
-            require(timeoutMs > 0 && (url.startsWith("wss://") || url.startsWith("ws://")))
-            val request = Request.Builder().url(url).build()
-            with(request.url) {
-                require(username.isEmpty() && password.isEmpty() && fragment == null &&
-                    (isHttps || host in setOf("localhost", "127.0.0.1", "::1"))) { "Invalid Pier URL" }
-            }
+            require(timeoutMs > 0)
+            checkAddress(url)
             val token = credentials(accessToken)
             val client = PierClient(accessToken, timeoutMs, onPush, onClose)
             try {
-                client.socket = factory.newWebSocket(request, client.listener(token))
+                client.socket = factory.connect(url, client.listener(token))
                 client.await(client.ready)
                 client.startHeartbeat()
                 return client
@@ -84,35 +85,33 @@ class PierClient private constructor(
         }
     }
 
-    private fun listener(token: ByteArray) = object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
-            socket = webSocket
+    private fun listener(token: ByteArray) = object : PierSocket.Listener {
+        override fun opened(socket: PierSocket) {
+            this@PierClient.socket = socket
             try {
                 send(PierFrame(PierKind.AUTH, id = 1, payload = token))
             } catch (_: PierClosed) {
-                webSocket.cancel()
+                socket.cancel()
             } finally {
                 token.fill(0)
             }
         }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        override fun received(frame: ByteArray) {
             try {
-                receive(PierFrame.decode(bytes.toByteArray()))
+                receive(PierFrame.decode(frame))
             } catch (_: Exception) {
                 finish(PierClosed(9, "Invalid Pier frame"))
             }
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) = finish(PierClosed(9, "Binary frame required"))
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = lost()
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost()
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost()
+        override fun receivedText() = finish(PierClosed(9, "Binary frame required"))
+        override fun lost() = this@PierClient.lost()
     }
 
     private fun receive(frame: PierFrame) {
-        if (closed.get() != null) return
-        heartbeat?.received(System.currentTimeMillis())
+        if (closed.value != null) return
+        heartbeat?.received(now())
         when {
             frame.kind == PierKind.CLOSE -> finish(PierClosed.decode(frame.payload))
             !ready.isCompleted -> {
@@ -126,7 +125,7 @@ class PierClient private constructor(
                 ready.complete(welcome)
             }
             frame.kind == PierKind.RESPONSE -> {
-                val reply = pending[frame.id] ?: return
+                val reply = lock.withLock { pending[frame.id] } ?: return
                 if (frame.flags and 1 != 0) reply.completeExceptionally(PierError.decode(frame.payload))
                 else reply.complete(frame.payload)
             }
@@ -137,11 +136,11 @@ class PierClient private constructor(
 
     private fun startHeartbeat() {
         if (welcome.idleMs == 0L) return
-        val heartbeat = Heartbeat(welcome.idleMs, timeoutMs, System.currentTimeMillis())
+        val heartbeat = Heartbeat(welcome.idleMs, timeoutMs, now())
         this.heartbeat = heartbeat
         scope.launch {
             while (isActive) {
-                when (val action = heartbeat.check(System.currentTimeMillis())) {
+                when (val action = heartbeat.check(now())) {
                     is Heartbeat.Action.Wait -> delay(action.ms)
                     Heartbeat.Action.Lost -> return@launch lost()
                     Heartbeat.Action.Ping -> {
@@ -160,17 +159,17 @@ class PierClient private constructor(
     private fun nextId(): Int {
         while (true) {
             val id = sequence.incrementAndGet()
-            if (id != 0 && !pending.containsKey(id)) return id
+            if (id != 0 && lock.withLock { id !in pending }) return id
         }
     }
 
     private fun send(frame: PierFrame) {
-        closed.get()?.let { throw it }
-        if (socket?.send(frame.encode().toByteString()) != true) {
+        closed.value?.let { throw it }
+        if (socket?.send(frame.encode()) != true) {
             lost()
-            throw checkNotNull(closed.get())
+            throw checkNotNull(closed.value)
         }
-        heartbeat?.sent(System.currentTimeMillis())
+        heartbeat?.sent(now())
     }
 
     private suspend fun <T : Any> await(reply: Deferred<T>): T =
@@ -180,12 +179,12 @@ class PierClient private constructor(
     private suspend fun exchange(kind: Int, command: Int, payload: ByteArray): ByteArray {
         val id = nextId()
         val reply = CompletableDeferred<ByteArray>()
-        pending[id] = reply
+        lock.withLock { pending[id] = reply }
         try {
             send(PierFrame(kind, command = command, id = id, payload = payload))
             return await(reply)
         } finally {
-            pending.remove(id)
+            lock.withLock { pending.remove(id) }
         }
     }
 
@@ -203,7 +202,7 @@ class PierClient private constructor(
     suspend fun refresh(source: suspend () -> String? = accessToken): Long? {
         val response = exchange(PierKind.REFRESH, 0, credentials(source))
         require(response.size >= 8) { "Invalid Pier expiry" }
-        return ByteBuffer.wrap(response).long.takeUnless { it == 0L }
+        return response.number(0, 8).takeUnless { it == 0L }
     }
 
     private fun lost() = finish(PierClosed(-1, "Connection lost"))
@@ -212,11 +211,11 @@ class PierClient private constructor(
         if (!closed.compareAndSet(null, error)) return
         scope.cancel()
         ready.completeExceptionally(error)
-        pending.values.forEach { it.completeExceptionally(error) }
+        lock.withLock { pending.values.toList() }.forEach { it.completeExceptionally(error) }
         if (local) {
-            socket?.send(PierFrame(PierKind.CLOSE, payload = ByteArray(2)).encode().toByteString())
+            socket?.send(PierFrame(PierKind.CLOSE, payload = ByteArray(2)).encode())
         }
-        socket?.close(1000, null)
+        socket?.close()
         try {
             onClose(error)
         } catch (_: Exception) {

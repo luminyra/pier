@@ -1,7 +1,6 @@
 package dev.luminyra.pier
 
-import java.io.IOException
-import java.nio.ByteBuffer
+import kotlinx.io.IOException
 import kotlinx.serialization.json.*
 
 object PierKind {
@@ -16,6 +15,16 @@ object PierKind {
     const val REFRESH = 9
 }
 
+/** Reads [size] bytes from [at] on, the highest first. */
+internal fun ByteArray.number(at: Int, size: Int): Long =
+    (at until at + size).fold(0L) { value, i -> (value shl 8) or (this[i].toLong() and 255) }
+
+private fun ByteArray.int(at: Int) = number(at, 4).toInt()
+
+private fun ByteArray.put(at: Int, size: Int, value: Int) {
+    for (i in 0 until size) this[at + i] = (value ushr 8 * (size - 1 - i)).toByte()
+}
+
 /** Command and ID carry the full wire uint32 range using their raw Int bits. */
 class PierFrame(
     val kind: Int,
@@ -26,19 +35,24 @@ class PierFrame(
 ) {
     fun encode(): ByteArray {
         require(kind in 0..255 && flags in 0..65535)
-        return ByteBuffer.allocate(16 + payload.size)
-            .put(1).put(kind.toByte()).putShort(flags.toShort())
-            .putInt(command).putInt(id).putInt(payload.size).put(payload).array()
+        val bytes = ByteArray(16 + payload.size)
+        bytes[0] = 1
+        bytes[1] = kind.toByte()
+        bytes.put(2, 2, flags)
+        bytes.put(4, 4, command)
+        bytes.put(8, 4, id)
+        bytes.put(12, 4, payload.size)
+        payload.copyInto(bytes, 16)
+        return bytes
     }
 
     companion object {
         fun decode(bytes: ByteArray): PierFrame {
-            val data = ByteBuffer.wrap(bytes)
-            require(bytes.size >= 16 && data.get().toInt() == 1 && data.getInt(12) == bytes.size - 16) {
+            require(bytes.size >= 16 && bytes[0].toInt() == 1 && bytes.int(12) == bytes.size - 16) {
                 "Invalid Pier frame"
             }
-            return PierFrame(data.get().toInt() and 255, data.short.toInt() and 65535,
-                data.int, data.int, bytes.copyOfRange(16, bytes.size))
+            return PierFrame(bytes.number(1, 1).toInt(), bytes.number(2, 2).toInt(),
+                bytes.int(4), bytes.int(8), bytes.copyOfRange(16, bytes.size))
         }
     }
 }
@@ -47,11 +61,10 @@ class PierWelcome(val idleMs: Long, val timeMs: Long, val session: String) {
     companion object {
         fun decode(bytes: ByteArray): PierWelcome {
             require(bytes.size >= 14)
-            val data = ByteBuffer.wrap(bytes)
-            val idle = data.int.toLong() and 0xffff_ffffL
-            val time = data.long
-            val length = data.short.toInt() and 65535
-            require(length <= data.remaining())
+            val idle = bytes.number(0, 4)
+            val time = bytes.number(4, 8)
+            val length = bytes.number(12, 2).toInt()
+            require(length <= bytes.size - 14)
             return PierWelcome(idle, time, bytes.decodeToString(14, 14 + length, throwOnInvalidSequence = true))
         }
     }
@@ -64,7 +77,7 @@ class PierClosed(val reason: Int, message: String) : IOException(message) {
     companion object {
         fun decode(bytes: ByteArray): PierClosed {
             if (bytes.size < 2) return PierClosed(0, "")
-            return PierClosed(ByteBuffer.wrap(bytes).short.toInt() and 65535, bytes.decodeToString(2))
+            return PierClosed(bytes.number(0, 2).toInt(), bytes.decodeToString(2))
         }
     }
 }
